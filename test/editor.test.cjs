@@ -353,12 +353,13 @@ test('navigation history recovers its position and follows workspace tab ownersh
 test('a language named in fontSizes reads at that size, and one unnamed keeps font.size', { timeout: 180000 }, () => withWindow('wangcai-editor-fontsizes', { ...lists, tabs: lists.tabs.map((id) => id === editorPlugin ? { id, config: { font: { size: 12 }, fontSizes: { markdown: 16 } } } : id) }, async ({ home, page, errors }) => {
   const note = join(home, 'note.md');
   const code = join(home, 'code.ts');
-  writeFileSync(note, '# Sized note\n');
+  writeFileSync(note, '# Sized note\n\n```ts\nconst sample = 1;\n```\n');
   writeFileSync(code, `${firstLine}\n`);
   await openEditorWorkspace(page);
-  const sizeOf = () => codeContent(shownPanel(page)).evaluate((element) => getComputedStyle(element).fontSize);
+  const sizeOf = (locator = codeContent(shownPanel(page))) => locator.evaluate(element => getComputedStyle(element).fontSize);
   await openVisit(page, visitTo(note), 'Sized note');
   assert.equal(await sizeOf(), '16px');
+  assert.equal(await sizeOf(shownPanel(page).locator('.cm-md-codeblock-start')), '16px');
   await showFile(shownPanel(page), code, firstLine);
   assert.equal(await sizeOf(), '12px');
   await showFile(shownPanel(page), note, 'Sized note');

@@ -24,8 +24,13 @@ export const fileKey = (file: Pick<FileClick, 'machine' | 'path'>) => `${machine
 export const directoryOf = (file: FileClick) => (file.type === 'directory' ? file.path : file.path.slice(0, file.path.lastIndexOf('/')) || '/');
 
 type Font = { family: string; size: number; lineHeight?: number };
+type MarkdownFontSize = { size: number; codeSize: number };
 type ServerOverride = { command?: string[]; markers?: string[] };
-export type Settings = Profile & { font: Font; fontSizes?: Record<string, number>; lsp?: Record<string, ServerOverride | false> };
+export type Settings = Profile & {
+  font: Font;
+  fontSizes?: Record<string, number | MarkdownFontSize>;
+  lsp?: Record<string, ServerOverride | false>;
+};
 
 export interface Diff { oldText: string; newText: string; notice?: string; tooLarge?: number }
 export interface GitUri { path: string; base: string; head: string; oldPath?: string }

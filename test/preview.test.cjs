@@ -2,7 +2,7 @@ const { after, afterEach, before, describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { lists, showWritten, shownPanel, drawnLines, lineBoxes, cursorAt, tableGrid, tableCells, pickedCells, taskBoxes, taskMarkers, taskCentreDelta, selectionMarks, clearClipboard, clipboardText, codeContent, backButton, landedOn, collectErrors } = require('./editor-ui.cjs');
+const { editorPlugin, lists, showWritten, shownPanel, drawnLines, lineBoxes, cursorAt, tableGrid, tableCells, pickedCells, taskBoxes, taskMarkers, taskCentreDelta, selectionMarks, clearClipboard, clipboardText, codeContent, backButton, landedOn, collectErrors } = require('./editor-ui.cjs');
 const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
 
 // The header's switch between the rendered page and its source, and the marks the live preview draws.
@@ -209,6 +209,28 @@ describe('Markdown code block previews', () => {
     assert.deepEqual(await keyword.allTextContents(), ['const', 'const', 'const']);
   });
 });
+
+test('Markdown code blocks can use their own font size', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-code-size', {
+  ...lists,
+  tabs: lists.tabs.map(id => id === editorPlugin ? {
+    id, config: { font: { lineHeight: 1.5 }, fontSizes: { markdown: { size: 13, codeSize: 12 } } },
+  } : id),
+}, async ({ home, page, errors }) => {
+  const file = join(home, 'code-size.md');
+  await showWritten(page, file, 'An `inline` snippet.\n\n```ts\nconst x = 1;\n```\n\n    indented code\n\ntail\n', 'tail');
+  const font = (locator) => locator.evaluate(el => {
+    const { fontSize, lineHeight } = getComputedStyle(el);
+    return { fontSize, lineHeight };
+  });
+  const blocks = md(page, 'cm-md-codeblock');
+  const codeFont = { fontSize: '12px', lineHeight: '18px' };
+  assert.deepEqual(await font(blocks.locator('.hljs-keyword')), codeFont);
+  assert.deepEqual(await font(blocks.filter({ hasText: 'indented code' })), codeFont);
+  const markdownFont = { fontSize: '13px', lineHeight: '20px' };
+  assert.deepEqual(await font(codeContent(shownPanel(page))), markdownFont);
+  assert.deepEqual(await font(md(page, 'cm-md-code')), markdownFont);
+  assert.deepEqual(errors, []);
+}));
 
 test('a drag across code lines selects them visibly and copies every line', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-codecopy', lists, async ({ home, page, errors }) => {
   const file = join(home, 'codecopy.md');

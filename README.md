@@ -30,12 +30,16 @@ tabs: [
 
 ### `fontSizes`
 
-按文件类型单独定字号：`config.fontSizes` 按语言 id 分键（`typescriptreact` 这类，不是 `tsx` 后缀），没写到的类型用
-`font.size`。行高跟着该类型的字号算。
+`config.fontSizes` 按语言 ID 设置文件字号，例如 `typescriptreact`。未设置的语言使用 `font.size`。行高按对应字号计算。
 
 ```ts
-// 写在 editor 那一项的 config 里。
-config: { font: { size: 12 }, fontSizes: { markdown: 16, json: 11 } },
+config: { fontSizes: { markdown: 13, json: 11 } },
+```
+
+数字写法让 Markdown 代码块跟随正文。用对象可以分别设置正文的 `size` 和实时预览代码块的 `codeSize`。
+
+```ts
+config: { fontSizes: { markdown: { size: 13, codeSize: 12 } } },
 ```
 
 ## 语法高亮

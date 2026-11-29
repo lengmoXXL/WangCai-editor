@@ -13,12 +13,22 @@ export function trackTheme(context: UiContext) {
 }
 
 export function editorTheme({ font, fontSizes }: Settings, path: string, theme = currentTheme) {
-  const size = fontSizes?.[languageOf(path) ?? ''] ?? font.size;
+  const language = languageOf(path) ?? '';
+  const configured = fontSizes?.[language];
+  const markdown = language === 'markdown' && typeof configured === 'object' ? configured : undefined;
+  const size = typeof configured === 'number' ? configured : markdown?.size ?? font.size;
+  const codeSize = markdown?.codeSize;
   const dark = getComputedStyle(document.documentElement).colorScheme !== 'light';
-  const lineHeight = font.lineHeight ? Math.round(size * font.lineHeight) : 0;
+  const lineHeight = (fontSize: number) => {
+    const height = font.lineHeight ? Math.round(fontSize * font.lineHeight) : 0;
+    return height ? `${height}px` : null;
+  };
   const shell = EditorView.theme({
     '&': { height: '100%', color: theme.foreground, backgroundColor: theme.background, fontSize: `${size}px` },
-    '.cm-scroller': lineHeight ? { fontFamily: font.family, lineHeight: `${lineHeight}px` } : { fontFamily: font.family },
+    '.cm-scroller': { fontFamily: font.family, lineHeight: lineHeight(size) },
+    ...(codeSize !== undefined && {
+      '.cm-md-codeblock': { fontSize: `${codeSize}px`, lineHeight: lineHeight(codeSize) },
+    }),
     // These selectors must outrank the Vim and CodeMirror base themes.
     '&.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: theme.selection },
     '&.cm-editor.cm-focused .cm-fat-cursor': { backgroundColor: theme.cursor },
