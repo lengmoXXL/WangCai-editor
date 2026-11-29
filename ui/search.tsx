@@ -15,7 +15,8 @@ const emptyMessage: Record<SearchMode, string> = {
 };
 
 type SearchRow = { key: string; title: string; detail?: string; depth?: number; target: Pick<FileClick, 'path' | 'line' | 'column'>; marks?: ReadonlyArray<number> };
-type SearchResults<T> = { scope: string; rows: T[] };
+type SearchRequest = { machine: FileClick['machine']; path: string; args: string[] };
+type SearchResults<T> = { request: SearchRequest; rows: T[]; error?: string };
 export const searchLocationKey = (file: FileClick) => JSON.stringify([fileKey(file), file.line, file.column]);
 
 // Flags after a standalone -- go to rg.
@@ -42,66 +43,64 @@ const rgQuery = (query: string) => {
   return { flags, needle: query.slice(0, split.index).trim() };
 };
 
-export function Search({ context, services, visited, workspace, visitedReady, peek, navigate, close }: { context: UiContext; services?: LanguageServices; visited: HistoryEntry; workspace?: FileClick; visitedReady: boolean; peek: (file: FileClick) => void; navigate: (file: FileClick) => void; close: () => void }) {
+export function Search({ context, services, visited, workspace, workspaceLoading, visitedReady, peek, navigate, close }: { context: UiContext; services?: LanguageServices; visited?: HistoryEntry; workspace: FileClick; workspaceLoading?: boolean; visitedReady: boolean; peek: (file: FileClick) => void; navigate: (file: FileClick) => void; close: () => void }) {
   const [query, setQuery] = useState('');
   // Opening the picker must keep the current file visible until a row is selected.
   const [chosen, setChosen] = useState<string>();
-  // Keep the previous results visible while the next response is pending.
   const [listing, setListing] = useState<SearchResults<string>>();
   const [grep, setGrep] = useState<SearchResults<SearchHit>>();
   const [symbols, setSymbols] = useState<FileSymbol[]>();
-  // A late response can belong to a search mode the user has already left.
-  const [status, setStatus] = useState<{ mode: SearchMode; text: string }>();
-  const clearStatus = (source: SearchMode) => setStatus((current) => (current?.mode === source ? undefined : current));
+  const [symbolError, setSymbolError] = useState('');
   const list = useRef<HTMLDivElement>(null);
-  const machine = workspace?.machine ?? visited.machine;
-  const directory = workspace?.path ?? directoryOf(visited);
+  const machine = workspace.machine;
+  const directory = directoryOf(workspace);
   const scope = fileKey({ machine, path: directory });
-  const files = listing?.scope === scope ? listing.rows : undefined;
-  const matches = grep?.scope === scope ? grep.rows : undefined;
   const mode: SearchMode = query.startsWith('>') ? 'grep' : query.startsWith('@') ? 'symbols' : 'files';
   const { flags, needle } = mode === 'symbols'
     ? { flags: [], needle: query.slice(1).trim() }
     : rgQuery(mode === 'files' ? query : query.slice(1));
-  const options = useMemo(() => serviceFor(visited), [fileKey(visited)]);
-  const fileFlags = mode === 'files' ? JSON.stringify(flags) : undefined;
+  const options = useMemo(() => visited && serviceFor(visited), [visited && fileKey(visited)]);
+  const args = JSON.stringify(flags);
+  const fileRequest = useMemo(() => mode === 'files' && !workspaceLoading
+    ? { machine, path: directory, args: flags } : undefined, [context, mode, workspaceLoading, scope, args]);
+  const grepRequest = useMemo(() => mode === 'grep' && needle && !workspaceLoading
+    ? { machine, path: directory, query: needle, args: flags } : undefined, [context, mode, workspaceLoading, scope, args, needle]);
+  const listed = listing?.request === fileRequest ? listing : undefined;
+  const grepped = grep?.request === grepRequest ? grep : undefined;
+  const files = listed?.rows;
+  const matches = grepped?.rows;
   useEffect(() => {
-    if (fileFlags === undefined) return;
+    if (fileRequest === undefined) return;
     let alive = true;
     const timer = setTimeout(() => {
-      void context.ui.request<string[]>('find-files', { machine, path: directory, args: flags })
-        .then((rows) => { if (alive) { setListing({ scope, rows }); clearStatus('files'); } })
-        .catch((problem: Error) => { if (alive) { setListing({ scope, rows: [] }); setStatus({ mode: 'files', text: problem.message }); } });
+      void context.ui.request<string[]>('find-files', fileRequest)
+        .then((rows) => { if (alive) setListing({ request: fileRequest, rows }); })
+        .catch((problem: Error) => { if (alive) setListing({ request: fileRequest, rows: [], error: problem.message }); });
     }, 150);
     return () => { alive = false; clearTimeout(timer); };
-  }, [context, scope, fileFlags]);
+  }, [context, fileRequest]);
   useEffect(() => {
-    if (mode !== 'symbols') return;
+    if (mode !== 'symbols' || !visited) return;
+    setSymbolError('');
     // A cross-file preview closes the visited document on its server. Restore it before asking for its symbols.
     if (!visitedReady) { peek(visited); setSymbols(undefined); return; }
     if (!options || !services) { setSymbols([]); return; }
     let alive = true;
     void services.symbols(options)
-      .then((found) => { if (alive) { setSymbols(found); clearStatus('symbols'); } })
-      .catch((problem: Error) => { if (alive) { setSymbols([]); setStatus({ mode: 'symbols', text: problem.message }); } });
+      .then((found) => { if (alive) { setSymbols(found); } })
+      .catch((problem: Error) => { if (alive) { setSymbols([]); setSymbolError(problem.message); } });
     return () => { alive = false; };
   }, [mode, options, services, visitedReady, peek, visited]);
   useEffect(() => {
-    if (mode !== 'grep') return;
-    if (!needle) { setGrep(undefined); clearStatus('grep'); return; }
+    if (grepRequest === undefined) return;
     let alive = true;
-    setStatus({ mode: 'grep', text: '正在搜索…' });
     const timer = setTimeout(() => {
-      void context.ui.request<SearchHit[]>('grep', { machine, path: directory, query: needle, args: flags })
-        .then((found) => {
-          if (!alive) return;
-          setGrep({ scope, rows: found });
-          clearStatus('grep');
-        })
-        .catch((problem: Error) => { if (!alive) return; setGrep({ scope, rows: [] }); setStatus({ mode: 'grep', text: problem.message }); });
+      void context.ui.request<SearchHit[]>('grep', grepRequest)
+        .then((rows) => { if (alive) setGrep({ request: grepRequest, rows }); })
+        .catch((problem: Error) => { if (alive) setGrep({ request: grepRequest, rows: [], error: problem.message }); });
     }, 150);
     return () => { alive = false; clearTimeout(timer); };
-  }, [mode, needle, context, scope, JSON.stringify(flags)]);
+  }, [context, grepRequest]);
   const { rows, answered } = useMemo(() => {
     const capped = (answered: boolean, drawn: SearchRow[]) => ({ answered, rows: drawn.slice(0, rowLimit) });
     const prefix = directory.endsWith('/') ? directory : `${directory}/`;
@@ -115,6 +114,7 @@ export function Search({ context, services, visited, workspace, visitedReady, pe
     }
     // Keep unmatched ancestors so filtering preserves the matching declaration's context.
     if (mode === 'symbols') {
+      if (!visited) return capped(false, []);
       const branch = (entries: FileSymbol[], depth: number): SearchRow[] => entries.flatMap((entry) => {
         // `single` takes no threshold, so this name is asked through `go`, which is what applies `matchThreshold`.
         const hit = needle ? fuzzysort.go(needle, [entry.name], { threshold: matchThreshold })[0] : undefined;
@@ -138,12 +138,15 @@ export function Search({ context, services, visited, workspace, visitedReady, pe
     return capped(files !== undefined, [...found]
       .sort((a, b) => b.score - a.score || positions.get(a.obj)! - positions.get(b.obj)!)
       .map((one) => ({ ...one.obj, marks: one.indexes })));
-  }, [mode, needle, directory, visited.path, files, matches, symbols]);
-  const note = status?.mode === mode ? status.text : '';
+  }, [mode, needle, directory, visited?.path, files, matches, symbols]);
+  const note = mode === 'symbols' ? (visited ? symbolError : '请先打开一个文件')
+    : workspaceLoading ? '正在读取工作区…'
+      : mode === 'files' ? listed?.error
+        : grepped?.error ?? (grepRequest && !grepped ? '正在搜索…' : undefined);
   const at = chosen === 'match'
     ? rows.findIndex((row) => mode !== 'symbols' || !needle || !!row.marks?.length)
     : rows.findIndex(row => row.key === chosen);
-  const fileFor = (row: SearchRow): FileClick => ({ type: 'file', machine: mode === 'symbols' ? visited.machine : machine, ...row.target });
+  const fileFor = (row: SearchRow): FileClick => ({ type: 'file', machine: mode === 'symbols' && visited ? visited.machine : machine, ...row.target });
   const selected = rows[at] && fileFor(rows[at]);
   const selectedKey = selected && searchLocationKey(selected);
   useEffect(() => { list.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' }); }, [at, rows]);
@@ -177,7 +180,8 @@ export function Search({ context, services, visited, workspace, visitedReady, pe
   return <div className="search-panel" role="dialog" aria-label="搜索">
     <div className="search-head">
       <Glass className="search-glass" />
-      <input className="search-input" aria-label="搜索" autoFocus value={query} spellCheck={false} placeholder="搜索文件，-- 后传 rg 参数，> 搜内容，@ 列符号"
+      <input className="search-input" aria-label="搜索" autoFocus value={query} spellCheck={false}
+        placeholder={visited ? '搜索文件，-- 后传 rg 参数，> 搜内容，@ 列符号' : '搜索文件，-- 后传 rg 参数，> 搜内容'}
         onChange={(event) => { setQuery(event.target.value); setChosen('match'); }}
         onKeyDown={(event) => {
           if (event.key === 'Escape') { event.preventDefault(); close(); }

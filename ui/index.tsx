@@ -17,7 +17,7 @@ import { DiffView, parseGitUri } from './diff';
 import { fileBuffers, type OpenFile } from './files';
 import { Search, searchLocationKey } from './search';
 import { fileKey, type FileClick, type GitUri, type History, type HistoryEntry } from '../shared';
-import { Address, Navigation, Notice, Overlay, pageOf, useNotice, writing, type Navigate, type PageProps } from './chrome';
+import { Address, Glass, Navigation, Notice, Overlay, pageOf, useNotice, writing, type Navigate, type PageProps } from './chrome';
 import './style.css';
 
 const identity = { id: 'editor', title: '编辑器' };
@@ -84,13 +84,13 @@ const locationActions: LocationAction[] = [
   { feature: 'typeDefinition', keys: 'gD', label: '转到类型定义', title: '类型定义' },
   { feature: 'references', keys: 'gr', label: '查找引用', title: '引用' },
 ];
-const pageKeys = new Map<EditorView, { jump: (action: LocationAction) => void; say: (text: string) => void }>();
+const pageKeys = new Map<EditorView, { jump: (action: LocationAction) => void; write: () => void }>();
 for (const action of locationActions) {
   mapVimAction(action.keys, `wangcai-${action.feature}`, view => pageKeys.get(view)?.jump(action));
 }
 Vim.defineEx('write', 'w', (cm) => {
   const view = viewOf(cm);
-  if (view) pageKeys.get(view)?.say('文件自动写回，无需 :w');
+  if (view) pageKeys.get(view)?.write();
 });
 
 const stateLabels: Record<ServiceStatus['state'], string> = { connecting: '正在启动', open: '运行中', closed: '已退出', missing: '未启动' };
@@ -146,13 +146,22 @@ function EditorPage({ context, file, opened, peeking, navigate, report, preview 
   const control = useRef<EditorView>(undefined);
   const [menu, setMenu] = useState<{ x: number; y: number; entries: LocationAction[]; at: LspPosition }>();
   const [places, setPlaces] = useState<{ title: string; targets: Target[]; departure: HistoryEntry }>();
+  const placePaths = useMemo(() => {
+    const byName = new Map<string, string>();
+    for (const { path } of places?.targets ?? []) {
+      const name = path.slice(path.lastIndexOf('/') + 1);
+      if (!byName.has(name)) byName.set(name, path);
+      else if (byName.get(name) !== path) byName.set(name, '');
+    }
+    return byName;
+  }, [places]);
   const key = fileKey(file);
   const options = useMemo(() => serviceFor(file), [key]);
   const [session, setSession] = useState(() => options && services?.session(options));
   // Reconfigure the server in place to preserve editor history and in-progress input.
   const server = useMemo(() => new Compartment(), []);
   const previewComp = useMemo(() => new Compartment(), []);
-  const previewExtension = useMemo(() => preview ? markdownPreview(context, file) : [], [preview, context, key]);
+  const previewExtension = useMemo(() => preview ? markdownPreview(context, file, navigate, report) : [], [preview, context, key, navigate, report]);
   // A replacement session needs a new extension even when the file stays open.
   const link = useMemo(() => (options && services ? services.extension(options, () => opened.buffer.text!) : []), [options, session, opened]);
   useEffect(() => {
@@ -205,7 +214,14 @@ function EditorPage({ context, file, opened, peeking, navigate, report, preview 
     const scrolled = () => { shown.current.top = view.scrollDOM.scrollTop; };
     view.scrollDOM.addEventListener('scroll', scrolled, { passive: true });
     // Register Vim actions when the view is built so they work on its first keystroke.
-    pageKeys.set(view, { jump: (act) => void goAt(act, lspPosition(view)), say: report });
+    pageKeys.set(view, {
+      jump: (act) => void goAt(act, lspPosition(view)),
+      write: () => {
+        const { buffer } = opened;
+        if (buffer.dirty && buffer.error) void buffer.flush();
+        else report('文件自动写回，无需 :w');
+      },
+    });
     const offTheme = context.global.subscribe<Theme>('theme', (next) => {
       view.dispatch({ effects: colours.reconfigure(editorTheme(context.host.config, file.path, next)) });
     });
@@ -354,11 +370,18 @@ function EditorPage({ context, file, opened, peeking, navigate, report, preview 
         }}>{action.label}</button>)}
     </Overlay>}
     {places && <Overlay className="lsp-places" role="dialog" label={places.title} onClose={closePanels}>
-      {places.targets.map((target) => <button key={`${target.path}:${target.line}:${target.column}`} className="lsp-place"
-        onClick={() => { closePanels(); jumpFrom(places.departure, target); }}>
-        <span className="lsp-place-file">{target.path.slice(target.path.lastIndexOf('/') + 1)}</span>
-        <span className="lsp-place-at">{target.line}:{target.column}</span>
-      </button>)}
+      {places.targets.map((target) => {
+        const name = target.path.slice(target.path.lastIndexOf('/') + 1);
+        const ambiguous = placePaths.get(name) === '';
+        const root = session?.info.root;
+        const prefix = root?.endsWith('/') ? root : root && root + '/';
+        const path = prefix && target.path.startsWith(prefix) ? target.path.slice(prefix.length) : target.path;
+        return <button key={`${target.path}:${target.line}:${target.column}`} className="lsp-place" title={target.path}
+          onClick={() => { closePanels(); jumpFrom(places.departure, target); }}>
+          <span className={ambiguous ? 'lsp-place-file lsp-place-path' : 'lsp-place-file'}>{ambiguous ? path : name}</span>
+          <span className="lsp-place-at">{target.line}:{target.column}</span>
+        </button>;
+      })}
     </Overlay>}
   </>;
 }
@@ -373,35 +396,36 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
 
   const key = fileKey(file);
   useLayoutEffect(() => {
-    const opened = openBuffer(file, (message) => {
-      if (message !== undefined) report(message);
-      redraw();
-    });
+    const opened = openBuffer(file, redraw);
     setOpened(opened);
     return () => { void opened.close(); };
-  }, [key, report]);
-  const readSettled = buffer?.text !== undefined || !!buffer?.readError;
+  }, [key]);
+  const readSettled = buffer?.text !== undefined || !!buffer?.error;
   useEffect(() => {
     if (readSettled) onRead(key);
   }, [readSettled, key, onRead]);
+  const error = buffer?.text !== undefined ? buffer.error : '';
   return <section className="editor" aria-label="编辑器">
     <Navigation context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} dirty={buffer?.dirty ?? false}
       markdown={markdown} preview={preview} togglePreview={() => setPreview((on) => !on)}
       refresh={() => buffer?.read()} report={report} lsp={<LspStatus file={file} report={report} />} />
     <div className="editor-main">
-      <Notice text={(buffer?.text !== undefined && buffer.readError) || notice} />
+      <Notice text={buffer?.dirty && error ? `写回失败\n${error}\n解决后按 :w 重试` : error || notice} />
       {opened && opened.buffer.text !== undefined
         ? <EditorPage context={context} file={file} opened={opened} peeking={peeking} navigate={navigate} report={report} preview={preview} />
-        : <div className="file-message" role={buffer?.readError ? 'alert' : undefined}>{buffer?.readError || '正在读取…'}</div>}
+        : <div className="file-message" role={buffer?.error ? 'alert' : undefined}>{buffer?.error || '正在读取…'}</div>}
     </div>
   </section>;
 }
 
-function EmptyPage({ context, base, navigate, loading, workspaceError }: { context: UiContext; base?: FileClick; navigate: (file: FileClick) => void; loading: boolean; workspaceError: string }) {
+function EmptyPage({ context, base, navigate, loading, workspaceError, openSearch }: { context: UiContext; base?: FileClick; navigate: (file: FileClick) => void; loading: boolean; workspaceError: string; openSearch?: () => void }) {
   const [notice, report] = useNotice();
   return <section className="editor" aria-label="编辑器">
     <header className="editor-header">
       <Address context={context} base={base} navigate={navigate} report={report} />
+      {base && openSearch && <div className="editor-tail">
+        <button className="editor-icon" aria-label="搜索" title="搜索" onClick={openSearch}><Glass /></button>
+      </div>}
     </header>
     <Notice text={notice} />
     <div className="file-message" role={workspaceError ? 'alert' : undefined}>
@@ -411,36 +435,21 @@ function EmptyPage({ context, base, navigate, loading, workspaceError }: { conte
 }
 
 // Search can preview a file while the history still points to the visited entry.
-function Body({ context, navigate, back, forward, openSearch, workspaceId, file, comparison, read, onRead, visited, searching, closeSearch, peek, accept, restoreFocus }: Omit<PageProps, 'file'> & {
-  workspaceId?: string; file?: HistoryEntry; comparison?: GitUri; read: boolean; onRead: (key: string) => void; visited?: HistoryEntry;
+function Body({ context, navigate, back, forward, openSearch, workspace, loading, workspaceError, file, comparison, read, onRead, visited, searching, closeSearch, peek, accept, restoreFocus }: Omit<PageProps, 'file'> & {
+  workspace?: FileClick; loading: boolean; workspaceError: string; file?: HistoryEntry; comparison?: GitUri; read: boolean; onRead: (key: string) => void; visited?: HistoryEntry;
   searching: boolean; closeSearch: () => void; peek: (file: FileClick) => void; accept: (file: FileClick) => void; restoreFocus: () => void;
 }) {
-  const [loading, setLoading] = useState(false);
-  const [workspaceError, setWorkspaceError] = useState('');
-  const [workspaceEntry, setWorkspaceEntry] = useState<FileClick>();
-  useEffect(() => {
-    let alive = true;
-    let request = 0;
-    const off = context.global.subscribe<WorkspaceActive | null>('workspace:active', (value) => {
-      if (workspaceId !== undefined && value !== null && value.workspaceId !== workspaceId) return;
-      const id = ++request;
-      setWorkspaceError(''); setLoading(value !== null);
-      if (!value) { setWorkspaceEntry(undefined); return; }
-      void context.ui.request<FileClick>('resolve', value)
-        .then((resolved) => { if (alive && id === request) { setWorkspaceEntry(resolved); setLoading(false); } })
-        .catch((problem: Error) => { if (alive && id === request) { setWorkspaceEntry(undefined); setLoading(false); setWorkspaceError(problem.message); } });
-    });
-    void context.global.publish('workspace:query', null);
-    return () => { alive = false; off(); };
-  }, [context, workspaceId]);
   const key = file && fileKey(file);
-  useLayoutEffect(restoreFocus, [key, restoreFocus]);
-  if (!file) return <EmptyPage context={context} base={workspaceEntry} navigate={navigate} loading={loading} workspaceError={workspaceError} />;
-  return <div className={searching && !comparison ? 'editor-body searching' : 'editor-body'}>
-    {comparison
+  const searchBase = workspace ?? visited;
+  const searchOpen = searching && !comparison && !!searchBase;
+  useLayoutEffect(restoreFocus, [key, searchOpen, restoreFocus]);
+  return <div className={searchOpen ? 'editor-body searching' : 'editor-body'}>
+    {!file ? <EmptyPage context={context} base={loading ? undefined : workspace} navigate={navigate} loading={loading} workspaceError={workspaceError} openSearch={openSearch} />
+      : comparison
       ? <DiffView key={key} context={context} file={file} uri={comparison} navigate={navigate} back={back} forward={forward} />
-      : <FileView key={key} context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} peeking={searching} onRead={onRead} />}
-    {visited && searching && !comparison && <Search context={context} services={services} visited={visited} workspace={workspaceEntry} visitedReady={read && key === fileKey(visited)} peek={peek} navigate={accept} close={closeSearch} />}
+      : <FileView key={key} context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} peeking={searchOpen} onRead={onRead} />}
+    {searchOpen && <Search context={context} services={services} visited={visited} workspace={searchBase} workspaceLoading={loading}
+      visitedReady={!!visited && read && key === fileKey(visited)} peek={peek} navigate={accept} close={closeSearch} />}
   </div>;
 }
 
@@ -478,6 +487,11 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
   }, mount(container: HTMLElement) {
     container.style.fontFamily = context.host.config.font.family;
     const mounted = createRoot(container);
+    let workspace: FileClick | undefined;
+    let workspaceError = '';
+    let loading = false;
+    let scopeRequest = 0;
+    let front: WorkspaceActive | null = null;
     // Navigation clears the search preview unless the caller is moving its selection.
     const show = (next: Partial<typeof view> = {}) => {
       Object.assign(view, { searching: false, preview: undefined }, next);
@@ -493,7 +507,10 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
       show();
     };
     const openSearch = () => { const cur = showing(); if (cur && parseGitUri(cur.path)) return; show({ searching: true }); };
-    const closeSearch = () => show();
+    const closeSearch = () => {
+      hadFocus = container.contains(document.activeElement);
+      show();
+    };
     // The editor updates the preview entry's cursor and scroll while the result still points at its original location.
     const peek = (file: FileClick) => show({ searching: true, preview: { location: searchLocationKey(file), entry: file } });
     const accept = (file: FileClick) => {
@@ -510,7 +527,7 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
     const canStep = (by: number) => history.entries[history.index + by] !== undefined;
     // The host must receive these shortcuts even when Vim is in insert mode.
     const keys = [
-      { keys: '<C-f>', insert: true, run: () => { if (showing()) openSearch(); } },
+      { keys: '<C-f>', insert: true, run: openSearch },
       { keys: '<C-o>', insert: true, run: () => { if (canStep(-1)) step(-1); } },
       { keys: '<C-i>', insert: true, run: () => { if (canStep(1)) step(1); } },
     ];
@@ -544,7 +561,7 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
       const key = file && fileKey(file);
       const comparison = file && parseGitUri(file.path);
       if (key !== renderedKey) {
-        hadFocus = !view.searching && container.contains(document.activeElement);
+        hadFocus ||= !view.searching && container.contains(document.activeElement);
         renderedKey = key;
         read = false;
         const options = file?.type === 'file' && !comparison && serviceFor(file);
@@ -553,11 +570,41 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
       }
       mounted.render(<Body context={context} navigate={navigate}
         back={canStep(-1) ? () => step(-1) : undefined} forward={canStep(1) ? () => step(1) : undefined}
-        openSearch={openSearch} workspaceId={workspaceId} file={file} comparison={comparison} read={read} onRead={onRead} visited={history.entries[history.index]}
+        openSearch={openSearch} workspace={workspace} loading={loading} workspaceError={workspaceError}
+        file={file} comparison={comparison} read={read} onRead={onRead} visited={history.entries[history.index]}
         searching={view.searching} closeSearch={closeSearch} peek={peek} accept={accept} restoreFocus={restoreFocus} />);
     };
+    const finishScope = (resolved?: FileClick, error = '') => {
+      workspace = resolved;
+      workspaceError = error;
+      loading = false;
+      if (!workspace && !history.entries[history.index] && view.searching) closeSearch();
+      else render();
+    };
+    const resolveScope = (value: WorkspaceActive | null) => {
+      const request = ++scopeRequest;
+      if (!value) { finishScope(); return; }
+      workspaceError = '';
+      loading = true;
+      render();
+      void context.ui.request<FileClick>('resolve', value)
+        .then(resolved => { if (request === scopeRequest) finishScope(resolved); })
+        .catch((problem: Error) => { if (request === scopeRequest) finishScope(undefined, problem.message); });
+    };
+    const offWorkspace = context.global.subscribe<WorkspaceActive | null>('workspace:active', value => {
+      if (workspaceId !== undefined && value && value.workspaceId !== workspaceId) {
+        front = null;
+        return;
+      }
+      front = value;
+      resolveScope(value);
+    });
+    const offCwd = context.global.subscribe<string>('workspace:cwd', id => {
+      if (front?.workspaceId === id) resolveScope(front);
+    });
+    void context.global.publish('workspace:query', null);
     pages.set(history, page);
-    return { onSelect: render, dispose: () => { pages.delete(history); mounted.unmount(); unbindKeys(); offCursor(); } };
+    return { onSelect: render, dispose: () => { scopeRequest++; offCwd(); offWorkspace(); pages.delete(history); mounted.unmount(); unbindKeys(); offCursor(); } };
   } });
 }
 

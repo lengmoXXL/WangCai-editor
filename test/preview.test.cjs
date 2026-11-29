@@ -2,14 +2,59 @@ const { after, afterEach, before, describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { lists, showWritten, shownPanel, drawnLines, lineBoxes, cursorAt, tableGrid, tableCells, pickedCells, taskBoxes, taskMarkers, taskCentreDelta, selectionMarks, clearClipboard, clipboardText, codeContent } = require('./editor-ui.cjs');
-const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
+const { lists, showWritten, shownPanel, drawnLines, lineBoxes, cursorAt, tableGrid, tableCells, pickedCells, taskBoxes, taskMarkers, taskCentreDelta, selectionMarks, clearClipboard, clipboardText, codeContent, backButton, landedOn, collectErrors } = require('./editor-ui.cjs');
+const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
 
 // The header's switch between the rendered page and its source, and the marks the live preview draws.
 const previewToggle = (page) => page.getByRole('button', { name: '切换实时预览', exact: true });
 const md = (page, cls) => shownPanel(page).locator(`.${cls}`);
 
 const body = '# Title\n\nSome **bold** text.\n';
+
+test('rendered Markdown links open files and web addresses from prose and table cells', () => withHome('wangcai-editor-preview-links', lists, async ({ home, open }) => {
+  const { desktop, page } = await open();
+  const errors = [];
+  collectErrors(page, errors);
+  await desktop.evaluate(({ shell }) => {
+    globalThis.opened = [];
+    shell.openExternal = async (address) => { globalThis.opened.push(address); };
+  });
+  const markdown = join(home, 'notes.md'), target = join(home, 'actual # & file.txt');
+  writeFileSync(target, 'Linked file\n');
+  const source = [
+    '# Notes', '', '[Open](actual%20%23%20&amp;%20file.txt "File")', '',
+    '[Site](< https://site.invalid >) and https://prose.invalid', '',
+    '| Link |', '| --- |', '| **[Read][file]** |', '| **https://table.invalid** |', '', 'spacer\n\n'.repeat(10000),
+    '[file]: <actual%20%23%20&#38;%20file.txt>', '',
+  ].join('\n');
+  await showWritten(page, markdown, source, 'Notes');
+  const panel = shownPanel(page);
+  for (const name of ['Site', 'https://prose.invalid', 'https://table.invalid']) await panel.getByRole('link', { name, exact: true }).click();
+  await until(async () => (await desktop.evaluate(() => globalThis.opened)).length === 3);
+  assert.deepEqual(await desktop.evaluate(() => globalThis.opened), ['https://site.invalid/', 'https://prose.invalid/', 'https://table.invalid/']);
+  await panel.getByRole('link', { name: 'Open', exact: true }).click();
+  await landedOn(page, target, 'Linked file');
+  await backButton(page).click();
+  await tableGrid(panel).getByRole('link', { name: 'Read', exact: true }).click();
+  await landedOn(page, target, 'Linked file');
+  assert.deepEqual(errors, []);
+}));
+
+test('rendered links respect empty targets, reference labels, and body definitions', () => withWindow('wangcai-editor-link-definitions', lists, async ({ home, page }) => {
+  const markdown = join(home, 'notes.md');
+  const source = [
+    '---', '[Body]: wrong.txt', '---', '', '# Notes', '',
+    '[Inline]()', '', '[Empty]', '', '[Body]', '', '[Space][a b]', '', '[Case][straße]', '',
+    '[Inline]: wrong.txt', '[Empty]: <>', '[Empty]: wrong.txt', '[Body]: right.txt',
+    '[a\u00a0b]: wrong.txt', '[a b]: right.txt', '[STRASSE]: right.txt',
+  ].join('\n');
+  await showWritten(page, markdown, source, 'Notes');
+  const panel = shownPanel(page);
+  for (const name of ['Body', 'Space', 'Case']) {
+    assert.equal(await panel.getByRole('link', { name, exact: true }).getAttribute('href'), 'right.txt');
+  }
+  for (const name of ['Inline', 'Empty']) assert.equal(await panel.getByRole('link', { name, exact: true }).count(), 0);
+}));
 
 test('a markdown file opens rendered, and the caret line keeps its syntax', { timeout: 120000 }, () => withWindow('wangcai-editor-preview', lists, async ({ home, page, errors }) => {
   const file = join(home, 'preview.md');
@@ -254,15 +299,15 @@ test('a table cell keeps an escaped pipe and reads its inline marks from the tre
   assert.deepEqual(errors, []);
 }));
 
-test('a drag across the drawn table selects it visibly and copies it', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-table-copy', lists, async ({ home, page, errors }) => {
+test('a drag from a table link selects the cells and copies them', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-table-copy', lists, async ({ home, page, errors }) => {
   const file = join(home, 'tablecopy.md');
-  await showWritten(page, file, '| 大类 | 数量 |\n| --- | --- |\n| 核战 | 21 |\n| 瘟疫 | 22 |\n\ntail\n', 'tail');
+  await showWritten(page, file, '| 大类 | 数量 |\n| --- | --- |\n| [核战](other.txt) | 21 |\n| 瘟疫 | 22 |\n\ntail\n', 'tail');
   await lineBoxes(shownPanel(page)).nth(5).click();
   await until(async () => (await tableGrid(shownPanel(page)).count()) > 0);
   const cells = tableCells(shownPanel(page));
-  const from = await cells.nth(0).boundingBox();
+  const from = await cells.nth(0).getByRole('link', { name: '核战' }).boundingBox();
   const to = await cells.nth(3).boundingBox();
-  await page.mouse.move(from.x + 2, from.y + from.height / 2);
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
   await page.mouse.down();
   await page.mouse.move(to.x + to.width - 2, to.y + to.height / 2, { steps: 12 });
   await page.mouse.up();

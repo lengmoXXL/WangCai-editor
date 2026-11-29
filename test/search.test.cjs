@@ -1,12 +1,95 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdirSync, writeFileSync } = require('node:fs');
+const { mkdirSync, unlinkSync, writeFileSync } = require('node:fs');
 const { basename, join } = require('node:path');
 const { buildSync } = require('esbuild');
-const { clickFile, codeShowing, dismissSearch, editorFocused, fileSearchEmpty, landedOn, lists, machine, openSearch, queryApplied, search, searchInput, searchMarks, searchPanel, searchRow, searchRowEntries, searchRows, shownPanel, shows, showWritten, storedHistory, submitSearch, waitForPath } = require('./editor-ui.cjs');
+const { clickFile, codeShowing, dismissSearch, editorFocused, fileSearchEmpty, goToPath, landedOn, lists, machine, openEditorWorkspace, openSearch, queryApplied, search, searchInput, searchMarks, searchPanel, searchRow, searchRowEntries, searchRows, shownPanel, shows, showWritten, storedHistory, submitSearch, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
 const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
 
 const rowLimit = 200;
+
+test('an empty editor can search the workspace and only accepts matches for the current query', () => withWindow('wangcai-editor-search-first', lists, async ({ home, page, errors }) => {
+  writeFileSync(join(home, 'old.txt'), 'old needle\n');
+  const next = join(home, 'new.txt');
+  writeFileSync(next, 'new needle\n');
+  const panel = shownPanel(page);
+  await openEditorWorkspace(page);
+  await waitForPath(panel, home);
+  await openSearch(panel);
+  await searchRow(panel, 'old.txt').waitFor();
+  await dismissSearch(panel);
+  await page.keyboard.press('Control+f');
+  await searchPanel(panel).waitFor();
+
+  await searchInput(panel).fill('>old needle');
+  await searchRow(panel, 'old.txt:1').waitFor();
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  await searchInput(panel).fill('>');
+  await searchRow(panel, 'old.txt:1').waitFor({ state: 'hidden' });
+  unlinkSync(join(home, 'old.txt'));
+  await searchInput(panel).fill('>old needle');
+  await searchInput(panel).press('Enter');
+  assert.equal(await searchPanel(panel).count(), 1);
+  assert.equal(await searchRow(panel, 'old.txt:1').count(), 0);
+  await searchInput(panel).fill('>new needle');
+  await searchInput(panel).press('Enter');
+  assert.equal(await searchPanel(panel).count(), 1);
+  assert.equal(await searchRow(panel, 'old.txt:1').count(), 0);
+  await page.clock.resume();
+  await searchRow(panel, 'new.txt:1').waitFor();
+  await submitSearch(panel);
+  await landedOn(page, next, 'new needle');
+  assert.deepEqual(errors, []);
+}));
+
+test('a search preview closes when a blank editor loses its workspace', () => withWindow('wangcai-editor-search-workspace-exit', lists, async ({ home, page }) => {
+  const target = join(home, 'search-only.txt');
+  writeFileSync(target, 'preview only\n');
+  const panel = shownPanel(page);
+  await openEditorWorkspace(page);
+  await waitForPath(panel, home);
+  await search(panel, 'search-only.txt');
+  await searchRow(panel, 'search-only.txt').waitFor();
+  await page.keyboard.press('ArrowDown');
+  await waitForPath(panel, target);
+  await page.locator('.terminal-pane.active .xterm-helper-textarea').click();
+  await page.keyboard.type('exit');
+  await page.keyboard.press('Enter');
+  await searchPanel(panel).waitFor({ state: 'hidden' });
+  await waitForPath(panel, '');
+  assert.deepEqual(await storedHistory(page), {});
+}));
+
+test('a named workspace follows its terminal directory and keeps whitespace in relative file names', () => withWindow('wangcai-editor-search-cwd', lists, async ({ home, page, errors }) => {
+  for (const dir of ['first', 'second']) {
+    mkdirSync(join(home, dir));
+    writeFileSync(join(home, dir, 'note.txt '), `${dir} needle\n`);
+  }
+  const panel = shownPanel(page);
+  await openEditorWorkspace(page);
+  await waitForPath(panel, home);
+  const cd = async (path) => {
+    await page.locator('.terminal-pane.active .xterm-helper-textarea').click();
+    await page.keyboard.type(`cd ${path}`);
+    await page.keyboard.press('Enter');
+  };
+  await cd('first');
+  await waitForPath(panel, join(home, 'first'));
+  await workspaceTabs(page).first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '重命名', exact: true }).click();
+  const rename = page.getByRole('dialog', { name: '重命名工作区' });
+  await rename.getByRole('textbox', { name: '工作区名字' }).fill('Named workspace');
+  await rename.getByRole('button', { name: '重命名', exact: true }).click();
+  await rename.waitFor({ state: 'hidden' });
+  await cd('../second');
+  await waitForPath(panel, join(home, 'second'));
+  await goToPath(panel, 'note.txt ');
+  await landedOn(page, join(home, 'second', 'note.txt '), 'second needle');
+  await search(panel, '>second needle');
+  await searchRow(panel, 'note.txt :1').waitFor();
+  assert.deepEqual(errors, []);
+}));
 
 test('grep returns its first 500 hits when rg writes more than 8 MiB', () => withWindow('wangcai-editor-large-grep', lists, async ({ home, page }) => {
   const path = join(home, 'corpus');
@@ -220,8 +303,9 @@ test('receiving the same search scope keeps the current results after the deboun
     } } };
     const noop = () => {};
     const peek = file => window.previews.push([file.path, file.line, file.column]);
-    window.activateScope = () => flushSync(() => root.render(<Search context={context} visited={visited}
-      workspace={{ type: 'directory', machine: { ...machine }, path: '/work' }} visitedReady peek={peek} navigate={noop} close={noop} />));
+    window.activateScope = (workspaceLoading) => flushSync(() => root.render(<Search context={context} visited={visited}
+      workspace={{ type: 'directory', machine: { ...machine }, path: '/work' }} workspaceLoading={workspaceLoading}
+      visitedReady peek={peek} navigate={noop} close={noop} />));
   ` }, bundle: true, write: false, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } });
   await page.evaluate(outputFiles[0].text);
   await page.clock.install();
@@ -246,6 +330,9 @@ test('receiving the same search scope keeps the current results after the deboun
   await searchInput(page).press('ArrowDown');
   await page.clock.runFor(150);
   assert.deepEqual(await page.evaluate(() => window.previews), [first, ['/work/two/dup.ts', 3, 2], ['/work/two/dup.ts', 8, 2]]);
+  await page.evaluate(() => window.activateScope(true));
+  assert.equal(await searchInput(page).inputValue(), '>dup');
+  assert.equal(await searchRows(page).count(), 0);
 }));
 
 test('a query matching more rows than the picker shows brings them all to the cap', { timeout: 180000 }, () => withWindow('wangcai-editor-search-cap', lists, async ({ home, page, errors }) => {

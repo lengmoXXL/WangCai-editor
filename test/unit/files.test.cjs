@@ -400,7 +400,7 @@ test('a failed close keeps the edits until a later open can save them', async ()
   disk.set(file.path, 'external\nmiddle\nlast');
   const offline = open(file, () => {});
   await offline.close();
-  assert.equal(offline.buffer.readError, 'offline');
+  assert.equal(offline.buffer.error, 'offline');
   assert.equal(disk.get(file.path), 'external\nmiddle\nlast');
 
   readable = true;
@@ -425,7 +425,7 @@ for (const [trigger, failed] of [['autosave', false], ['close', false], ['autosa
   if (failed) {
     offline = true;
     await opened.buffer.read();
-    assert.equal(opened.buffer.readError, 'offline');
+    assert.equal(opened.buffer.error, 'offline');
   }
   const state = EditorState.create({ doc: opened.buffer.text });
   opened.edit(state.update({ changes: { from: 0, to: 5, insert: 'LOCAL' } }));
@@ -502,7 +502,7 @@ for (const trigger of ['autosave', 'close']) test(`${trigger} recreates a remove
     readable = false;
     t.mock.timers.tick(500);
     await new Promise(setImmediate);
-    assert.equal(view.buffer.readError, 'cannot read');
+    assert.equal(view.buffer.error, 'cannot read');
     assert.deepEqual(writes, []);
     edit(view, 'X\nY');
     disk = null;
@@ -510,14 +510,33 @@ for (const trigger of ['autosave', 'close']) test(`${trigger} recreates a remove
     else await view.close();
     assert.deepEqual(writes, ['\uFEFFX\r\nY']);
     assert.equal(view.buffer.dirty, false);
-    assert.equal(view.buffer.readError, '');
+    assert.equal(view.buffer.error, '');
     if (trigger === 'close') view = open(file, () => {});
     disk = null;
     await view.buffer.read();
-    assert.equal(view.buffer.readError, 'cannot read');
+    assert.equal(view.buffer.error, 'cannot read');
     await view.close();
     assert.equal(disk, null);
   } finally { await dispose(); }
+});
+
+test('a retry reports its latest failure', async () => {
+  let connected = true;
+  const open = buffersWithIO(async method => {
+    if (method === 'write') throw new Error('Permission denied');
+    if (!connected) throw new Error('Machine is not connected');
+    return 'old';
+  });
+  const opened = open({ type: 'file', machine: { id: 'local' }, path: '/note' }, () => {});
+  await opened.buffer.read();
+  edit(opened, 'new');
+  await opened.buffer.flush();
+  assert.equal(opened.buffer.error, 'Permission denied');
+  connected = false;
+  await opened.buffer.flush();
+  assert.ok(opened.buffer.dirty);
+  assert.equal(opened.buffer.error, 'Machine is not connected');
+  await opened.close();
 });
 
 for (const initial of ['before', null]) test(`a watch installed after reading a ${initial === null ? 'missing' : 'present'} file picks up intervening edits`, async () => {
@@ -533,7 +552,7 @@ for (const initial of ['before', null]) test(`a watch installed after reading a 
   const file = { type: 'file', machine: { id: 'local' }, path: '/work/note' };
   const loaded = Promise.withResolvers(), updated = Promise.withResolvers();
   const view = open(file, () => {
-    if (view.buffer.text === 'before' || view.buffer.readError === 'not found') loaded.resolve();
+    if (view.buffer.text === 'before' || view.buffer.error === 'not found') loaded.resolve();
     if (view.buffer.text === 'during registration') updated.resolve();
   });
   await loaded.promise;

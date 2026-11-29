@@ -198,29 +198,34 @@ test('typing back to what the disk holds asks for no write', { timeout: 120000 }
   assert.deepEqual(errors, []);
 }));
 
-test('a write that fails says so over the page, keeps the text, and takes the word back by itself', { timeout: 120000 }, () => withWindow('wangcai-editor-save-fails', lists, async ({ home, page, errors }) => {
+test('a failed write keeps its reason until :w succeeds', { timeout: 120000 }, () => withWindow('wangcai-editor-save-fails', lists, async ({ home, page, errors }) => {
   const directory = join(home, 'fenced');
   mkdirSync(directory);
   const file = join(directory, 'fenced.ts');
   await showWritten(page, file, keptBody, keptLine);
   // A directory the node cannot write into is a write that fails while the text is there to be kept.
   chmodSync(directory, 0o555);
-  await typeInto(page, noteBody);
-  await alert(shownPanel(page)).filter({ hasText: 'Permission denied' }).waitFor();
-  assert.deepEqual(await drawnLines(page), [noteLine, keptLine, '']);
-  assert.equal(await dirtyMark(shownPanel(page)).count(), 1);
-  assert.equal(readFileSync(file, 'utf8'), keptBody);
-  // Editing again once the directory is writable retries the write, which lands and takes the word back.
-  chmodSync(directory, 0o755);
-  await typeInto(page, addedBody);
-  await until(() => readFileSync(file, 'utf8') !== keptBody);
-  await until(async () => (await alert(shownPanel(page)).count()) === 0);
-  // A failure that is not answered leaves on its own, with nothing done to dismiss it.
-  chmodSync(directory, 0o555);
-  await typeInto(page, '// more\n');
-  await alert(shownPanel(page)).filter({ hasText: 'Permission denied' }).waitFor();
-  await until(async () => (await alert(shownPanel(page)).count()) === 0);
-  chmodSync(directory, 0o755);
+  try {
+    await typeInto(page, noteBody);
+    const failure = alert(shownPanel(page)).filter({ hasText: 'Permission denied' });
+    await failure.waitFor();
+    await writeWithEx(page);
+    await failure.waitFor();
+    assert.deepEqual(await drawnLines(page), [noteLine, keptLine, '']);
+    assert.equal(await dirtyMark(shownPanel(page)).count(), 1);
+    assert.equal(readFileSync(file, 'utf8'), keptBody);
+
+    await page.clock.install();
+    await page.clock.runFor(4500);
+    assert.equal(await failure.count(), 1);
+  } finally {
+    chmodSync(directory, 0o755);
+  }
+  await codeContent(shownPanel(page)).focus();
+  await writeWithEx(page);
+  await until(() => readFileSync(file, 'utf8') === writtenBody);
+  await dirtyMark(shownPanel(page)).waitFor({ state: 'detached' });
+  await alert(shownPanel(page)).waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 }));
 

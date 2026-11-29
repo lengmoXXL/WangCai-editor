@@ -37,6 +37,27 @@ const openShapes = async (home, page) => {
   return { main: await openTs(home, page, mainBody, subjectLine), shapes };
 };
 
+test('references in same-named files show the directories that distinguish them', () => withWindow('wangcai-editor-lsp-paths', lists, async ({ home, page, errors }) => {
+  for (const directory of ['left', 'right']) {
+    mkdirSync(join(home, directory));
+    writeFileSync(join(home, directory, 'use.ts'), 'import { answer } from "../main";\nexport const result = answer;\n');
+  }
+  await openTs(home, page, answerLine + '\n', answerLine);
+  const results = placeList(shownPanel(page), '引用');
+  const left = results.getByRole('button', { name: 'left/use.ts 2:23', exact: true });
+  const right = results.getByRole('button', { name: 'right/use.ts 2:23', exact: true });
+  await until(() => left.isVisible(), {
+    act: async () => {
+      if (await results.count()) await dismiss(results);
+      await pressOn(page, answerLine, answerToken, ...referencesKeys);
+    },
+    interval: 700,
+  });
+  await right.click();
+  await landedOn(page, join(home, 'right', 'use.ts'), 'export const result = answer;');
+  assert.deepEqual(errors, []);
+}));
+
 // Where a word is drawn: the editor draws one element per line, so the line is looked for by what it says and the word by
 // the box of the character the server is asked about.
 const tokenAt = (page, lineText, token) => lineBoxes(page).evaluateAll((lines, [lineText, token]) => {

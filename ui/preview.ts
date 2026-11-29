@@ -93,41 +93,76 @@ class TaskWidget extends WidgetType {
   ignoreEvent() { return false; }
 }
 
-type Seg = { text: string; cls?: string };
+type Seg = { text: string } | { cls: string; href?: string; children: Seg[] };
 
-const inlineMark = (node: SyntaxNode): { cls: string; from: number; to: number; start: number; end: number } | null => {
+const entityText = document.createElement('textarea');
+const destination = (node: SyntaxNode, doc: Text) => {
+  const url = node.getChild('URL');
+  if (!url) return;
+  const raw = doc.sliceString(url.from, url.to);
+  return (raw.startsWith('<') ? raw.slice(1, -1) : raw).replace(/\\([!-/:-@\[-`{-~])|&(?:[a-z][a-z\d]*|#\d+|#x[\da-f]+);/gi,
+    (entity, escaped?: string) => {
+      if (escaped) return escaped;
+      entityText.innerHTML = entity;
+      return entityText.value;
+    });
+};
+
+const inlineMark = (node: SyntaxNode, doc: Text, reference: (label: string) => string | undefined): { cls: string; from: number; to: number; start: number; end: number; href?: string } | null => {
   const cls = node.name === 'StrongEmphasis' ? 'cm-md-bold' : node.name === 'Emphasis' ? 'cm-md-italic'
     : node.name === 'Strikethrough' ? 'cm-md-strike' : node.name === 'InlineCode' ? 'cm-md-code' : undefined;
   if (cls) {
     const open = node.firstChild, close = node.lastChild;
     return open && close && open !== close ? { cls, from: open.to, to: close.from, start: open.from, end: close.to } : null;
   }
-  if (node.name === 'Link') {
-    const marks = node.getChildren('LinkMark');
-    return marks.length >= 2 ? { cls: 'cm-md-link', from: marks[0].to, to: marks[1].from, start: node.from, end: node.to } : null;
+  if (node.name === 'Link' || node.name === 'Autolink') {
+    const [open, close, inline] = node.getChildren('LinkMark');
+    if (!open || !close) return null;
+    let href = destination(node, doc);
+    if (href === undefined && !inline && node.name === 'Link') {
+      const label = node.getChild('LinkLabel');
+      href = reference(label && label.to - label.from > 2
+        ? doc.sliceString(label.from + 1, label.to - 1)
+        : doc.sliceString(open.to, close.from));
+    }
+    const url = href?.trim().replace(/[\t\r\n]/g, '');
+    if (url && /^https?:\/\//i.test(url)) href = url;
+    else if (!url || /^[?#]/.test(url) || node.name === 'Autolink' || /^[a-z][a-z\d+.-]*:/i.test(url)) href = undefined;
+    return { cls: 'cm-md-link', from: open.to, to: close.from, start: node.from, end: node.to, href };
+  }
+  if (node.name === 'URL' && node.parent?.name !== 'LinkReference') {
+    const raw = doc.sliceString(node.from, node.to);
+    const href = /^www\./i.test(raw) ? `http://${raw}` : raw;
+    if (/^https?:\/\//i.test(href)) return { cls: 'cm-md-link', from: node.from, to: node.to, start: node.from, end: node.to, href };
   }
   return null;
 };
 
 // Use the same Lezer inline ranges for table cells and normal text.
-const cellSegs = (cell: SyntaxNode, doc: Text): Seg[] => {
-  const segs: Seg[] = [];
-  let last = cell.from;
-  const plain = (to: number) => { if (to > last) segs.push({ text: doc.sliceString(last, to) }); };
-  cell.cursor().iterate((n) => {
-    const m = inlineMark(n.node);
-    if (!m) return;
-    plain(m.start);
-    segs.push({ text: doc.sliceString(m.from, m.to), cls: m.cls });
-    last = m.end;
-    return false;
-  });
-  plain(cell.to);
-  return segs.map((s) => ({ ...s, text: s.text.replace(/\\\|/g, '|') }));
+const cellSegs = (cell: SyntaxNode, doc: Text, reference: (label: string) => string | undefined): Seg[] => {
+  const collect = (parent: SyntaxNode, from: number, to: number, inLink: boolean) => {
+    const segs: Seg[] = [];
+    let last = from;
+    const plain = (end: number) => {
+      if (end > last) segs.push({ text: doc.sliceString(last, end).replace(/\\\|/g, '|') });
+    };
+    for (let child = parent.firstChild; child; child = child.nextSibling) {
+      if (child.from < from || child.to > to) continue;
+      const mark = inlineMark(child, doc, reference);
+      if (!mark) continue;
+      const href = inLink ? undefined : mark.href;
+      plain(mark.start);
+      segs.push({ cls: mark.cls, href, children: collect(child, mark.from, mark.to, inLink || !!href) });
+      last = mark.end;
+    }
+    plain(to);
+    return segs;
+  };
+  return collect(cell, cell.from, cell.to, false);
 };
 
 // CodeMirror hides the native selection inside a widget. A table drag selects cells and copies them as TSV.
-let tablePick: { table: HTMLTableElement; clear: () => void } | undefined;
+let tablePick: { table: HTMLTableElement; clear: () => void; dragged: boolean } | undefined;
 
 function selectCells(table: HTMLTableElement, first: HTMLTableCellElement) {
   tablePick?.clear();
@@ -138,7 +173,8 @@ function selectCells(table: HTMLTableElement, first: HTMLTableCellElement) {
     for (const cell of table.querySelectorAll('.cm-md-table-picked')) cell.classList.remove('cm-md-table-picked');
     tablePick = undefined;
   };
-  tablePick = { table, clear };
+  const pick = { table, clear, dragged: false };
+  tablePick = pick;
 
   const firstRow = (first.parentElement as HTMLTableRowElement).rowIndex;
   let rows: HTMLTableCellElement[][] = [];
@@ -160,7 +196,10 @@ function selectCells(table: HTMLTableElement, first: HTMLTableCellElement) {
   selectTo(first);
   const move = (event: MouseEvent) => {
     const over = event.target instanceof Element ? event.target.closest<HTMLTableCellElement>('td, th') : null;
-    if (over && table.contains(over)) selectTo(over);
+    if (over && table.contains(over)) {
+      if (over !== first) pick.dragged = true;
+      selectTo(over);
+    }
   };
   window.addEventListener('mousemove', move, { signal: events.signal });
   window.addEventListener('mouseup', () => window.removeEventListener('mousemove', move), { once: true, signal: events.signal });
@@ -186,17 +225,24 @@ class TableWidget extends WidgetType {
       const left = d.startsWith(':'), right = d.endsWith(':');
       return left && right ? 'center' : right ? 'right' : left ? 'left' : '';
     };
+    const append = (parent: HTMLElement, segs: Seg[]) => {
+      for (const s of segs) {
+        if ('text' in s) { parent.appendChild(document.createTextNode(s.text)); continue; }
+        const mark = document.createElement(s.href ? 'a' : s.cls === 'cm-md-code' ? 'code' : s.cls === 'cm-md-bold' ? 'strong' : s.cls === 'cm-md-italic' ? 'em' : 'span');
+        if (s.href) {
+          mark.setAttribute('href', s.href);
+          mark.draggable = false;
+        }
+        mark.className = s.cls;
+        append(mark, s.children);
+        parent.appendChild(mark);
+      }
+    };
     const cell = (tag: 'th' | 'td', segs: Seg[], i: number) => {
       const el = document.createElement(tag);
       const a = align(this.aligns[i] || '');
       if (a) el.style.textAlign = a;
-      for (const s of segs) {
-        if (!s.cls) { el.appendChild(document.createTextNode(s.text)); continue; }
-        const mark = document.createElement(s.cls === 'cm-md-code' ? 'code' : s.cls === 'cm-md-bold' ? 'strong' : s.cls === 'cm-md-italic' ? 'em' : 'span');
-        mark.className = s.cls;
-        mark.textContent = s.text;
-        el.appendChild(mark);
-      }
+      append(el, segs);
       return el;
     };
     const table = document.createElement('table');
@@ -320,15 +366,48 @@ const rangeRevealed = (active: Set<number>, doc: Text, from: number, to: number)
   return false;
 };
 
-function render(state: EditorState, from: number, to: number): DecorationSet {
+const savedReferences = new WeakMap<ReturnType<typeof syntaxTree>, Map<string, string>>();
+const referenceKey = (label: string) => label.replace(/[\t\n\r ]+/g, ' ').replace(/^ | $/g, '').toLowerCase().toUpperCase();
+
+function render(state: EditorState, from: number, to: number, needReferences: () => void): DecorationSet {
   const doc = state.doc;
+  const tree = syntaxTree(state);
+  // The Markdown parser sees the delimiters as a rule and a heading. A first body line naming a key distinguishes metadata.
+  let fmLast = 0;
+  if (doc.lines >= 2 && doc.line(1).text.trim() === '---') {
+    for (let l = 2; l <= doc.lines; l++) {
+      if (doc.line(l).text.trim() === '---') { fmLast = l; break; }
+    }
+    if (fmLast > 2 && !doc.line(2).text.includes(':')) fmLast = 0;
+  }
+  const fmTo = fmLast ? doc.line(fmLast).to : -1;
+  const reference = (label: string) => {
+    let links = savedReferences.get(tree);
+    if (!links) {
+      const definitions = new Map<string, string>();
+      tree.iterate({ enter(node) {
+        if (node.name !== 'LinkReference' || node.to <= fmTo) return;
+        const label = node.node.getChild('LinkLabel');
+        const href = destination(node.node, doc);
+        if (!label || href === undefined) return;
+        const key = referenceKey(doc.sliceString(label.from + 1, label.to - 1));
+        if (!definitions.has(key)) definitions.set(key, href);
+      } });
+      savedReferences.set(tree, links = definitions);
+    }
+    const href = links.get(referenceKey(label));
+    if (href === undefined && tree.length < doc.length) needReferences();
+    return href;
+  };
   const loadImage = state.facet(previewImageSource)[0];
   const active = activeLines(state);
   const revealed = (from: number, to: number) => rangeRevealed(active, doc, from, to);
 
   const ranges: Range<Decoration>[] = [];
-  const mark = (from: number, to: number, cls: string) => {
-    if (from < to) ranges.push({ from, to, value: Decoration.mark({ class: cls }) });
+  const mark = (from: number, to: number, cls: string, href?: string) => {
+    if (from < to) ranges.push({ from, to, value: Decoration.mark(href
+      ? { class: cls, tagName: 'a', attributes: { href, draggable: 'false' } }
+      : { class: cls }) });
   };
   // A ViewPlugin may replace inline text, but CodeMirror owns the line breaks for viewport layout.
   const replace = (from: number, to: number, widget?: WidgetType) => {
@@ -349,21 +428,6 @@ function render(state: EditorState, from: number, to: number): DecorationSet {
   };
   const line = (pos: number, cls: string) => ranges.push({ from: pos, to: pos, value: Decoration.line({ class: cls }) });
 
-  // A note may open with YAML frontmatter: a leading --- closed by a --- of its own. The parser reads that as a rule and
-  // a heading, so it is taken over here — the caret inside reads it as source, outside the lines collapse and a
-  // properties block draws. A leading rule followed by prose is not frontmatter, so the first body line must name a key.
-  let fmLast = 0;
-  if (doc.lines >= 2 && doc.line(1).text.trim() === '---') {
-    for (let l = 2; l <= doc.lines; l++) {
-      const t = doc.line(l).text.trim();
-      if (t === '---') { fmLast = l; break; }
-    }
-    if (fmLast > 2) {
-      const first = doc.line(2).text.trim();
-      if (!first.includes(':')) fmLast = 0;
-    }
-  }
-  const fmTo = fmLast ? doc.line(fmLast).to : -1;
   if (fmLast && from <= fmTo && !revealed(0, fmTo)) {
     for (let l = 1; l <= fmLast; l++) {
       const ln = doc.line(l);
@@ -373,7 +437,7 @@ function render(state: EditorState, from: number, to: number): DecorationSet {
     const body = fmLast > 2 ? doc.sliceString(doc.line(2).from, doc.line(fmLast - 1).to) : '';
     ranges.push({ from: fmTo, to: fmTo, value: Decoration.widget({ widget: new FrontmatterWidget(body), side: 1 }) });
   }
-  syntaxTree(state).iterate({ from, to,
+  tree.iterate({ from, to,
     enter(node) {
       const { name, from, to } = node;
       if (fmTo >= 0 && name !== 'Document' && to <= fmTo) return false;
@@ -393,20 +457,18 @@ function render(state: EditorState, from: number, to: number): DecorationSet {
         if (last.number > first.number) syntax(last.from, last.to);
         return false;
       }
-      const inline = inlineMark(node.node);
+      const inline = inlineMark(node.node, doc, reference);
       if (inline) {
-        mark(inline.from, inline.to, inline.cls);
-        if (name === 'Link') { syntax(inline.start, inline.from); syntax(inline.to, inline.end); return false; }
+        mark(inline.from, inline.to, inline.cls, revealed(from, to) ? undefined : inline.href);
+        if (name === 'Link' || name === 'Autolink') { syntax(inline.start, inline.from); syntax(inline.to, inline.end); return false; }
         return;
       }
       if (name === 'Image') {
-        const url = node.node.getChild('URL');
-        if (url && !revealed(from, to)) {
+        const href = destination(node.node, doc);
+        if (href !== undefined && !revealed(from, to)) {
           const [open, close] = node.node.getChildren('LinkMark');
           const alt = doc.sliceString(open.to, close.from);
-          const raw = doc.sliceString(url.from, url.to);
-          const destination = (raw.startsWith('<') ? raw.slice(1, -1) : raw).replace(/\\([!-/:-@\[-`{-~])/g, '$1');
-          replace(from, to, new ImageWidget(alt, destination, loadImage));
+          replace(from, to, new ImageWidget(alt, href, loadImage));
         }
         return false;
       }
@@ -463,7 +525,7 @@ function render(state: EditorState, from: number, to: number): DecorationSet {
         }
         const rows: { header: boolean; cells: Seg[][] }[] = [];
         for (const row of [...node.node.getChildren('TableHeader'), ...node.node.getChildren('TableRow')]) {
-          rows.push({ header: row.name === 'TableHeader', cells: row.getChildren('TableCell').map((c) => cellSegs(c, doc)) });
+          rows.push({ header: row.name === 'TableHeader', cells: row.getChildren('TableCell').map((c) => cellSegs(c, doc, reference)) });
         }
         const delim = node.node.getChildren('TableDelimiter').find((c) => doc.lineAt(c.from).number === firstLine + 1);
         const aligns = delim ? doc.sliceString(delim.from, delim.to).split('|').map((s) => s.trim()).filter((s) => s !== '') : [];
@@ -498,6 +560,7 @@ const previewRange = (view: EditorView) => {
 };
 const previewDecorations = ViewPlugin.fromClass(class {
   decorations: DecorationSet;
+  waitingForReferences = false;
   private moveVertically: EditorView['moveVertically'];
   constructor(private view: EditorView) {
     this.decorations = this.build(view);
@@ -525,14 +588,16 @@ const previewDecorations = ViewPlugin.fromClass(class {
   destroy() { this.view.moveVertically = this.moveVertically; }
   update(u: ViewUpdate) {
     const { to } = previewRange(u.view);
-    const before = syntaxTree(u.startState);
-    if (u.viewportChanged || u.docChanged || u.selectionSet || (before !== syntaxTree(u.state) && before.length < to)) {
+    const before = syntaxTree(u.startState), tree = syntaxTree(u.state);
+    const moreParsed = before !== tree && (before.length < to || (this.waitingForReferences && tree.length === u.state.doc.length));
+    if (u.viewportChanged || u.docChanged || u.selectionSet || moreParsed) {
       this.decorations = this.build(u.view);
     }
   }
   private build(view: EditorView) {
     const { from, to } = previewRange(view);
-    return render(view.state, from, to);
+    this.waitingForReferences = false;
+    return render(view.state, from, to, () => { this.waitingForReferences = true; });
   }
 }, { decorations: plugin => plugin.decorations });
 
@@ -563,8 +628,7 @@ const tableGutter = StateField.define<RangeSet<GutterMarker>>({
 });
 
 // The idle parser only runs while it has focus, budget and no pending input, so a page can sit unrendered until a
-// click wakes it. Drive the parse here instead: whenever the viewport is not covered, parse forward a bounded slice
-// each frame until it is, so the visible lines render on their own, viewport first, without needing a click.
+// click wakes it. Parse forward in bounded slices for the visible lines and for link definitions farther down the file.
 const markdownPreviewParse = ViewPlugin.fromClass(class {
   private frame = 0;
   private dead = false;
@@ -572,11 +636,12 @@ const markdownPreviewParse = ViewPlugin.fromClass(class {
   update() { this.schedule(); }
   private schedule() {
     const { view } = this;
-    if (this.dead || this.frame || syntaxTree(view.state).length >= view.viewport.to) return;
+    const parseTo = () => view.plugin(previewDecorations)?.waitingForReferences ? view.state.doc.length : view.viewport.to;
+    if (this.dead || this.frame || syntaxTree(view.state).length >= parseTo()) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       if (this.dead) return;
-      forceParsing(view, view.viewport.to, 50);
+      forceParsing(view, parseTo(), 50);
       this.schedule();
     });
   }
@@ -588,7 +653,7 @@ const markdownPreviewKeys = keymap.of([
   { key: 'ArrowUp', run: cursorLineUp, shift: selectLineUp },
 ]);
 
-export function markdownPreview(context: UiContext, file: FileClick) {
+export function markdownPreview(context: UiContext, file: FileClick, navigate: (file: FileClick) => void, report: (message: string) => void) {
   const images = new Map<string, Promise<string>>();
   const base = directoryOf(file);
   const loadImage = async (url: string) => {
@@ -609,6 +674,39 @@ export function markdownPreview(context: UiContext, file: FileClick) {
     }
     return pending;
   };
-  return [previewDecorations, markdownPreviewKeys, markdownPreviewParse, tableGutter, EditorView.lineWrapping,
+  const followLinks = ViewPlugin.define(view => {
+    const { dom } = view;
+    const events = new AbortController();
+    const capture = { capture: true, signal: events.signal };
+    let navigation = 0;
+    const linkAt = (event: Event) => event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a.cm-md-link[href]');
+    dom.addEventListener('mousedown', event => {
+      const link = linkAt(event);
+      if (event.button === 0 && link && !link.closest('.cm-md-table')) { event.preventDefault(); event.stopPropagation(); }
+    }, capture);
+    const follow = (event: MouseEvent | KeyboardEvent) => {
+      const link = linkAt(event);
+      if (!link) return;
+      const href = link.getAttribute('href')!;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event instanceof MouseEvent && event.detail > 0 && tablePick?.dragged && tablePick.table.contains(link)) return;
+      const id = ++navigation;
+      const current = () => id === navigation && !events.signal.aborted && dom.checkVisibility();
+      if (/^https?:\/\//i.test(href)) {
+        void context.host.open(href).catch((problem: Error) => { if (current()) report(problem.message); });
+        return;
+      }
+      let path = href.split(/[?#]/)[0];
+      try { path = decodeURIComponent(path); } catch {}
+      void context.ui.request<FileClick>('resolve', { machine: file.machine, base, path })
+        .then(target => { if (current()) navigate(target); })
+        .catch((problem: Error) => { if (current()) report(problem.message); });
+    };
+    dom.addEventListener('click', follow, capture);
+    dom.addEventListener('keydown', event => { if (event.key === 'Enter') follow(event); }, capture);
+    return { destroy: () => events.abort() };
+  });
+  return [previewDecorations, followLinks, markdownPreviewKeys, markdownPreviewParse, tableGutter, EditorView.lineWrapping,
     previewImageSource.of(loadImage), imageLayout.of([])];
 }

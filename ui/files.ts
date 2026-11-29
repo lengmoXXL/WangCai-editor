@@ -55,7 +55,7 @@ export const watch = (context: UiContext, machine: FileClick['machine'], paths: 
 };
 
 const saveDelay = 500;
-type Listener = (notice?: string) => void;
+type Listener = () => void;
 type Reader = { notify: Listener; endings: string[]; pending?: ChangeSet };
 const delimiters = ['\n', '\r\n', '\r'];
 const restoreEndings = StateEffect.define<{ undo: ChangeSet; before?: ChangeDesc }>();
@@ -122,7 +122,7 @@ function mergeDiskChanges(base: DiskRevision, local: string, disk: string, exter
 
 class FileBuffer {
   text?: string;
-  readError = '';
+  error = '';
   private raw?: string;
   private bom = '';
   private disk?: DiskRevision;
@@ -215,8 +215,8 @@ class FileBuffer {
     };
   }
 
-  private changed(notice?: string) {
-    for (const reader of this.readers) reader.notify(notice);
+  private changed() {
+    for (const reader of this.readers) reader.notify();
   }
 
   private sendChanges(changes: ChangeSet, source?: Reader) {
@@ -229,23 +229,22 @@ class FileBuffer {
     const raw = this.raw;
     if (this.timer !== undefined || raw === undefined || (!missing && raw === this.disk?.raw)) return;
     const saving = this.unconfirmed = { raw, edits: ChangeSet.empty(this.text!.length), written: this.disk!.edits };
-    let notice = '';
     try {
       const { machine, path } = this.file;
       await this.context.ui.request('write', { machine, path, text: this.bom + raw });
       this.disk = saving;
       this.unconfirmed = undefined;
-      this.readError = '';
+      this.error = '';
       this.subscription?.retry();
     } catch (error) {
       // The node may have written the bytes before its acknowledgement was lost.
-      notice = (error as Error).message;
+      this.error = (error as Error).message;
     }
-    this.changed(notice);
+    this.changed();
   }
 
   // Compare the latest edit to the disk after earlier I/O has settled, including a write still in flight on tab close.
-  private flush() {
+  flush() {
     clearTimeout(this.timer);
     this.timer = undefined;
     return this.read('dirty');
@@ -270,7 +269,7 @@ class FileBuffer {
     try {
       const raw = await this.context.ui.request<string | { missing: string }>('read', this.file);
       if (typeof raw !== 'string') {
-        this.readError = raw.missing;
+        this.error = raw.missing;
         this.changed();
         if (this.dirty) await this.write(true);
         return;
@@ -278,11 +277,11 @@ class FileBuffer {
       this.bom = raw.startsWith('\uFEFF') ? '\uFEFF' : '';
       content = raw.slice(this.bom.length);
     } catch (error) {
-      this.readError = (error as Error).message;
+      this.error = (error as Error).message;
       this.changed();
       return;
     }
-    this.readError = '';
+    this.error = '';
     this.subscription?.retry();
     const before = this.disk;
     const next = content.replace(/\r\n?/g, '\n');
@@ -335,7 +334,7 @@ class FileBuffer {
       this.disk = { raw: content, edits: merged?.edits ?? ChangeSet.empty(next.length) };
     }
     this.unconfirmed = undefined;
-    this.changed(content === before?.raw ? undefined : '');
+    this.changed();
     await this.write();
   }
 }

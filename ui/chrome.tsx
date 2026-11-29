@@ -22,13 +22,12 @@ export function Address({ context, base, navigate, report, address }: { context:
   useEffect(() => { setPath(shown); return () => { request.current++; }; }, [shown]);
   return <form className="editor-address" onSubmit={(event) => {
     event.preventDefault();
-    if (!base || !path.trim()) return;
-    const typed = path.trim();
+    if (!base || !path) return;
     report('');
     // A git URI identifies a comparison outside the filesystem namespace.
-    if (typed.startsWith('git://')) { navigate({ type: 'file', machine: base.machine, path: typed }); return; }
+    if (path.startsWith('git://')) { navigate({ type: 'file', machine: base.machine, path }); return; }
     const id = ++request.current;
-    void context.ui.request<FileClick>('resolve', { machine: base.machine, path: typed, base: directoryOf(base) })
+    void context.ui.request<FileClick>('resolve', { machine: base.machine, path, base: directoryOf(base) })
       .then((file) => { if (id === request.current) navigate(file); })
       .catch((problem: Error) => { if (id === request.current) report(problem.message); });
   }}>

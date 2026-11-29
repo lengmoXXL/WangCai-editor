@@ -116,6 +116,7 @@ export function registerFiles(context: MainContext, { withConnection }: ReturnTy
         const target = path === undefined ? await context.request<string>(workspaceAlias, 'cwd', { workspaceId }) : posix.resolve(base!, path);
         const stat = await connection.fs.stat(target);
         if (!stat) throw new Error(`路径不存在: ${target}`);
+        if (path === undefined && !stat.isDirectory) throw new Error(`工作区路径不是目录: ${target}`);
         return { type: stat.isDirectory ? 'directory' : 'file', machine, path: target };
       })),
   ];
