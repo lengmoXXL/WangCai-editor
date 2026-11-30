@@ -1,9 +1,9 @@
-import { forceParsing, syntaxTree } from '@codemirror/language';
+import { highlightingFor, syntaxTree } from '@codemirror/language';
 import { Compartment, EditorSelection, Facet, RangeSet, StateField, type EditorState, type Range, type Text } from '@codemirror/state';
 import { NodeWeakMap, type SyntaxNode } from '@lezer/common';
+import { highlightTree } from '@lezer/highlight';
 import { Decoration, EditorView, GutterMarker, ViewPlugin, WidgetType, gutterLineClass, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { cursorLineDown, cursorLineUp, selectLineDown, selectLineUp } from '@codemirror/commands';
-import { common, createLowlight } from 'lowlight';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
 import { directoryOf, type FileClick, type ImageBytes } from '../shared';
 
@@ -183,7 +183,7 @@ const inlineMark = (node: SyntaxNode, doc: Text, reference: (label: string) => s
   return null;
 };
 
-// Use the same Lezer inline ranges for table cells and normal text.
+// Use the same inline ranges for table cells and normal text.
 const cellSegs = (cell: SyntaxNode, doc: Text, reference: (label: string) => string | undefined): Seg[] => {
   const collect = (parent: SyntaxNode, from: number, to: number, inLink: boolean) => {
     const segs: Seg[] = [];
@@ -356,34 +356,6 @@ class FrontmatterWidget extends WidgetType {
   eq(other: FrontmatterWidget) { return other.text === this.text; }
 }
 
-const lowlight = createLowlight(common);
-type Hast = { type: string; value?: string; properties?: { className?: string[] }; children?: Hast[] };
-const spanCache = new NodeWeakMap<{ cls: string; from: number; to: number }[]>();
-// A selection change redraws the preview without changing its parsed code blocks.
-function codeSpans(block: SyntaxNode, language: string, doc: Text, parts: SyntaxNode[]) {
-  if (!parts.length || !language || !lowlight.registered(language)) return [];
-  const hit = spanCache.get(block);
-  if (hit) return hit;
-  const spans: { cls: string; from: number; to: number }[] = [];
-  // Quotes and lists can split a single fenced program into disjoint source ranges.
-  let part = 0, at = parts[0].from;
-  const walk = (node: Hast, cls?: string) => {
-    if (node.type === 'text') {
-      let left = (node.value ?? '').length;
-      while (left && part < parts.length) {
-        const len = Math.min(left, parts[part].to - at);
-        if (cls && len) spans.push({ cls, from: at - block.from, to: at + len - block.from });
-        left -= len;
-        at += len;
-        if (at === parts[part].to) at = parts[++part]?.from ?? at;
-      }
-    } else for (const child of node.children ?? []) walk(child, node.properties?.className?.join(' ') ?? cls);
-  };
-  walk(lowlight.highlight(language, parts.map(p => doc.sliceString(p.from, p.to)).join('')) as Hast);
-  spanCache.set(block, spans);
-  return spans;
-}
-
 
 class CodeLangWidget extends WidgetType {
   constructor(readonly language: string) { super(); }
@@ -414,10 +386,11 @@ const rangeRevealed = (active: Set<number>, doc: Text, from: number, to: number)
 const savedReferences = new WeakMap<ReturnType<typeof syntaxTree>, Map<string, string>>();
 const referenceKey = (label: string) => label.replace(/[\t\n\r ]+/g, ' ').replace(/^ | $/g, '').toLowerCase().toUpperCase();
 
-function render(state: EditorState, from: number, to: number, needReferences: () => void): DecorationSet {
+function render(state: EditorState, from: number, to: number): DecorationSet {
   const doc = state.doc;
   const tree = syntaxTree(state);
-  // The Markdown parser sees the delimiters as a rule and a heading. A first body line naming a key distinguishes metadata.
+  if (!tree.type.isTop) return Decoration.none;
+  // The first property distinguishes frontmatter from a leading rule followed by prose.
   let fmLast = 0;
   if (doc.lines >= 2 && doc.line(1).text.trim() === '---') {
     for (let l = 2; l <= doc.lines; l++) {
@@ -440,9 +413,7 @@ function render(state: EditorState, from: number, to: number, needReferences: ()
       } });
       savedReferences.set(tree, links = definitions);
     }
-    const href = links.get(referenceKey(label));
-    if (href === undefined && tree.length < doc.length) needReferences();
-    return href;
+    return links.get(referenceKey(label));
   };
   const loadImage = state.facet(previewImageSource)[0];
   const active = activeLines(state);
@@ -563,7 +534,6 @@ function render(state: EditorState, from: number, to: number, needReferences: ()
         const closed = closing?.name === 'CodeMark' && closing.from !== node.node.firstChild?.from;
         const info = name === 'FencedCode' ? node.node.getChild('CodeInfo') : null;
         const language = info ? doc.sliceString(info.from, info.to).trim().split(/\s+/)[0] : '';
-        const parts = node.node.getChildren('CodeText');
         const boxFrom = name === 'FencedCode' ? first + 1 : first;
         const boxTo = closed ? last - 1 : last;
         for (let l = first; l <= last; l += 1) {
@@ -576,7 +546,9 @@ function render(state: EditorState, from: number, to: number, needReferences: ()
           line(ln.from, cls);
           if (name === 'FencedCode' && l === first) syntax(ln.from, ln.to, new CodeLangWidget(language));
         }
-        for (const span of codeSpans(node.node, language, doc, parts)) mark(from + span.from, from + span.to, span.cls);
+        const code = node.node.getChild('CodeText')?.firstChild;
+        if (code) highlightTree(code.toTree(), { style: tags => highlightingFor(state, tags) },
+          (from, to, cls) => mark(code.from + from, code.from + to, cls));
         return false;
       }
       if (name === 'Table') {
@@ -623,7 +595,6 @@ const previewRange = (view: EditorView) => {
 };
 const previewDecorations = ViewPlugin.fromClass(class {
   decorations: DecorationSet;
-  waitingForReferences = false;
   private moveVertically: EditorView['moveVertically'];
   constructor(private view: EditorView) {
     this.decorations = this.build(view);
@@ -650,17 +621,14 @@ const previewDecorations = ViewPlugin.fromClass(class {
   }
   destroy() { this.view.moveVertically = this.moveVertically; }
   update(u: ViewUpdate) {
-    const { to } = previewRange(u.view);
-    const before = syntaxTree(u.startState), tree = syntaxTree(u.state);
-    const moreParsed = before !== tree && (before.length < to || (this.waitingForReferences && tree.length === u.state.doc.length));
-    if (u.viewportChanged || u.docChanged || u.selectionSet || moreParsed) {
+    if (u.viewportChanged || u.docChanged || u.selectionSet || syntaxTree(u.startState) !== syntaxTree(u.state)
+        || u.transactions.some(tr => tr.reconfigured)) {
       this.decorations = this.build(u.view);
     }
   }
   private build(view: EditorView) {
     const { from, to } = previewRange(view);
-    this.waitingForReferences = false;
-    return render(view.state, from, to, () => { this.waitingForReferences = true; });
+    return render(view.state, from, to);
   }
 }, { decorations: plugin => plugin.decorations });
 
@@ -688,27 +656,6 @@ const tableGutter = StateField.define<RangeSet<GutterMarker>>({
   create: tableGutterMarks,
   update: (value, tr) => (tr.docChanged || tr.selection || syntaxTree(tr.state) !== syntaxTree(tr.startState) ? tableGutterMarks(tr.state) : value),
   provide: (field) => gutterLineClass.from(field),
-});
-
-// The idle parser only runs while it has focus, budget and no pending input, so a page can sit unrendered until a
-// click wakes it. Parse forward in bounded slices for the visible lines and for link definitions farther down the file.
-const markdownPreviewParse = ViewPlugin.fromClass(class {
-  private frame = 0;
-  private dead = false;
-  constructor(private view: EditorView) { this.schedule(); }
-  update() { this.schedule(); }
-  private schedule() {
-    const { view } = this;
-    const parseTo = () => view.plugin(previewDecorations)?.waitingForReferences ? view.state.doc.length : view.viewport.to;
-    if (this.dead || this.frame || syntaxTree(view.state).length >= parseTo()) return;
-    this.frame = requestAnimationFrame(() => {
-      this.frame = 0;
-      if (this.dead) return;
-      forceParsing(view, parseTo(), 50);
-      this.schedule();
-    });
-  }
-  destroy() { this.dead = true; if (this.frame) cancelAnimationFrame(this.frame); }
 });
 
 const markdownPreviewKeys = keymap.of([
@@ -770,6 +717,6 @@ export function markdownPreview(context: UiContext, file: FileClick, navigate: (
     dom.addEventListener('keydown', event => { if (event.key === 'Enter') follow(event); }, capture);
     return { destroy: () => events.abort() };
   });
-  return [previewDecorations, followLinks, markdownPreviewKeys, markdownPreviewParse, tableGutter, EditorView.lineWrapping,
+  return [previewDecorations, followLinks, markdownPreviewKeys, tableGutter, EditorView.lineWrapping,
     previewImageSource.of(loadImage), imageLayout.of([])];
 }

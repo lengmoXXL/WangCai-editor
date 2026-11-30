@@ -10,7 +10,8 @@ const source = import.meta.dirname;
 // Built-in languages are available on the first launch, including offline.
 const grammarCache = join(source, '.tree-sitter-build');
 await mkdir(grammarCache, { recursive: true });
-const urls = new Set(Object.values(languages).flatMap(({ wasm, queries }) => wasm ? [wasm, ...queries] : []));
+const urls = new Set(Object.values(languages).flatMap(({ wasm, queries, inline }) =>
+  [wasm, ...queries, ...(inline ? [inline.wasm, ...inline.queries] : [])]));
 const syntaxAssets = Object.fromEntries(await Promise.all([...urls].map(async (url) => {
   const path = join(grammarCache, createHash('sha256').update(url).digest('hex'));
   let bytes;

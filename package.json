@@ -4,7 +4,6 @@
   "version": "0.1.0",
   "dependencies": {
     "@codemirror/commands": "^6.11.1",
-    "@codemirror/lang-markdown": "^6.5.2",
     "@codemirror/language": "^6.13.1",
     "@codemirror/lsp-client": "^6.3.1",
     "@codemirror/merge": "^6.12.3",
@@ -13,10 +12,8 @@
     "@kayahr/text-encoding": "^2.2.2",
     "@lezer/common": "^1.5.5",
     "@lezer/highlight": "^1.2.5",
-    "@lezer/markdown": "^1.8.1",
     "@replit/codemirror-vim": "^6.4.0",
     "fuzzysort": "^4.0.2",
-    "lowlight": "^3.3.0",
     "node-diff3": "^4.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

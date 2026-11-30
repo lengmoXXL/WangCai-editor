@@ -44,11 +44,6 @@ a.cm-md-link { cursor: pointer; }
 .cm-md-codeblock-start { padding-top: 4px; }
 .cm-md-codeblock-bottom { border-bottom: 1px solid var(--wc-border); border-radius: 0 0 2px 2px; padding-bottom: 6px; }
 .cm-md-code-lang { color: var(--wc-muted); font-size: 0.85em; }
-.cm-md-codeblock .hljs-keyword, .cm-md-codeblock .hljs-selector-tag { color: var(--wc-magenta); }
-.cm-md-codeblock .hljs-string, .cm-md-codeblock .hljs-addition { color: var(--wc-green); }
-.cm-md-codeblock .hljs-comment, .cm-md-codeblock .hljs-quote { color: var(--wc-muted); }
-.cm-md-codeblock .hljs-number, .cm-md-codeblock .hljs-literal { color: var(--wc-yellow); }
-.cm-md-codeblock .hljs-title, .cm-md-codeblock .hljs-built_in { color: var(--wc-blue); }
 .cm-md-rule { height: 0; border-top: 1px solid var(--wc-border); margin: 6px 0; }
 .cm-md-image { display: inline-block; max-width: 100%; vertical-align: middle; }
 .cm-md-image img { display: block; max-width: 100%; border-radius: 5px; border: 1px solid var(--wc-border); }

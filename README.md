@@ -44,28 +44,7 @@ config: { fontSizes: { markdown: { size: 13, codeSize: 12 } } },
 
 ## 语法高亮
 
-按文件后缀给语言，认得这些：
-
-| 语言 | 后缀 |
-| --- | --- |
-| TypeScript | `ts` `mts` `cts` |
-| JavaScript | `js` `mjs` `cjs` |
-| TSX / JSX | `tsx` `jsx` |
-| JSON | `json` |
-| Markdown | `md` `markdown` |
-| HTML | `html` `htm` |
-| CSS | `css` |
-| Python | `py` |
-| Rust | `rs` |
-| Java | `java` |
-| C / C++ | `c` `h` `cc` `cpp` `cxx` `hpp` `hh` |
-| Go | `go` |
-| YAML | `yaml` `yml` |
-| Shell | `sh` `bash` `zsh`，以及 `.bashrc` `.zshrc` `.profile` |
-
-表外的文件按纯文本显示。
-
-要新增语言，编辑 `~/.local/share/wangcai/data/editor/tree-sitter.json`，再点编辑器页头的「加载语法高亮配置」。语言 ID 下的 `names` 填文件后缀或完整文件名，`wasm` 填 Tree-sitter 语法文件，`queries` 填高亮查询文件列表。资源可写 URL 或相对于配置文件的路径。
+文件和 Markdown 代码围栏共用 `~/.local/share/wangcai/data/editor/tree-sitter.json` 的语言表，表外内容按纯文本显示。新增语言时，编辑这个文件，再点编辑器页头的「加载语法高亮配置」。`names` 填不带点的后缀、完整文件名或围栏语言名，`wasm` 填语法文件，`queries` 填高亮查询文件列表。资源可写 URL 或相对于配置文件的路径。
 
 ## 键
 

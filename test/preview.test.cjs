@@ -24,14 +24,17 @@ test('rendered Markdown links open files and web addresses from prose and table 
   const source = [
     '# Notes', '', '[Open](actual%20%23%20&amp;%20file.txt "File")', '',
     '[Site](< https://site.invalid >) and https://prose.invalid', '',
+    '(https://en.wikipedia.org/wiki/Balance_(ability)).', '',
     '| Link |', '| --- |', '| **[Read][file]** |', '| **https://table.invalid** |', '', 'spacer\n\n'.repeat(10000),
     '[file]: <actual%20%23%20&#38;%20file.txt>', '',
   ].join('\n');
   await showWritten(page, markdown, source, 'Notes');
   const panel = shownPanel(page);
-  for (const name of ['Site', 'https://prose.invalid', 'https://table.invalid']) await panel.getByRole('link', { name, exact: true }).click();
-  await until(async () => (await desktop.evaluate(() => globalThis.opened)).length === 3);
-  assert.deepEqual(await desktop.evaluate(() => globalThis.opened), ['https://site.invalid/', 'https://prose.invalid/', 'https://table.invalid/']);
+  for (const name of ['Site', 'https://prose.invalid', 'https://table.invalid', 'https://en.wikipedia.org/wiki/Balance_(ability)']) {
+    await panel.getByRole('link', { name, exact: true }).click();
+  }
+  await until(async () => (await desktop.evaluate(() => globalThis.opened)).length === 4);
+  assert.deepEqual(await desktop.evaluate(() => globalThis.opened), ['https://site.invalid/', 'https://prose.invalid/', 'https://table.invalid/', 'https://en.wikipedia.org/wiki/Balance_(ability)']);
   await panel.getByRole('link', { name: 'Open', exact: true }).click();
   await landedOn(page, target, 'Linked file');
   await backButton(page).click();
@@ -44,13 +47,13 @@ test('rendered links respect empty targets, reference labels, and body definitio
   const markdown = join(home, 'notes.md');
   const source = [
     '---', '[Body]: wrong.txt', '---', '', '# Notes', '',
-    '[Inline]()', '', '[Empty]', '', '[Body]', '', '[Space][a b]', '', '[Case][straße]', '',
+    '[Inline]()', '', '[Empty]', '', '[Body]', '', '[Space][a b]', '', '[Case][straße]', '', '[Collapsed][]', '',
     '[Inline]: wrong.txt', '[Empty]: <>', '[Empty]: wrong.txt', '[Body]: right.txt',
-    '[a\u00a0b]: wrong.txt', '[a b]: right.txt', '[STRASSE]: right.txt',
+    '[a\u00a0b]: wrong.txt', '[a b]: right.txt', '[STRASSE]: right.txt', '[Collapsed]: right.txt',
   ].join('\n');
   await showWritten(page, markdown, source, 'Notes');
   const panel = shownPanel(page);
-  for (const name of ['Body', 'Space', 'Case']) {
+  for (const name of ['Body', 'Space', 'Case', 'Collapsed']) {
     assert.equal(await panel.getByRole('link', { name, exact: true }).getAttribute('href'), 'right.txt');
   }
   for (const name of ['Inline', 'Empty']) assert.equal(await panel.getByRole('link', { name, exact: true }).count(), 0);
@@ -68,6 +71,25 @@ test('a markdown file opens rendered, and the caret line keeps its syntax', { ti
   // The caret onto the bold line brings its marks back, the line being edited reading as text.
   await lineBoxes(shownPanel(page)).nth(2).click();
   await until(async () => (await drawnLines(page))[2] === 'Some **bold** text.');
+  assert.deepEqual(errors, []);
+}));
+
+test('Enter continues Markdown lists in the preview and the source view', { timeout: 120000 }, () => withWindow('wangcai-editor-list-enter', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'lists.md');
+  await showWritten(page, file, '# Tasks\n\n- first item\n- [x] completed task\n', 'first item');
+  const lines = lineBoxes(shownPanel(page));
+  for (const [line, text, next] of [
+    ['first item', 'next item', '- next item'],
+    ['completed task', 'next task', '- [ ] next task'],
+  ]) {
+    await lines.filter({ hasText: line }).click();
+    await page.keyboard.press('A');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(text);
+    await page.keyboard.press('Escape');
+    await until(() => readFileSync(file, 'utf8').includes(`\n${next}\n`));
+    if (line === 'first item') await previewToggle(page).click();
+  }
   assert.deepEqual(errors, []);
 }));
 
@@ -252,7 +274,7 @@ describe('Markdown code block previews', () => {
   test('rendered code carries highlight spans over the box', { timeout: 120000 }, async () => {
     const file = join(home, 'codehl.md');
     await showWritten(page, file, '# T\n\n```ts\nconst a = 1;\n```\n\ntail\n', 'tail');
-    const keyword = md(page, 'cm-md-codeblock').locator('.hljs-keyword');
+    const keyword = md(page, 'cm-md-codeblock').locator('span').filter({ hasText: /^const$/ });
     await until(async () => (await keyword.count()) > 0);
     const colour = await keyword.first().evaluate((el) => getComputedStyle(el).color);
     const plain = await md(page, 'cm-md-codeblock').first().evaluate((el) => getComputedStyle(el).color);
@@ -262,6 +284,19 @@ describe('Markdown code block previews', () => {
     writeFileSync(file, '# T\n\n> ```js\n> const a = 1;\n> const b = 2;\n> const c = 3;\n> ```');
     await md(page, 'cm-md-codeblock-bottom').filter({ hasText: 'const c = 3;' }).waitFor();
     assert.deepEqual(await keyword.allTextContents(), ['const', 'const', 'const']);
+    const samples = [
+      ['js', 'const word = "works";', /^"works"$/],
+      ['sql', 'SELECT 42;', /^SELECT$/],
+      ['xml', '<entry name="first"/>', /first/],
+      ['diff', '--- a/old\n+++ b/new\n@@ -1 +1 @@\n-removed\n+added', /added/],
+      ['lua', 'local word = "lua"', /^local$/],
+      ['ruby', 'def answer\n  42\nend', /^def$/],
+      ['php', 'echo "hello";', /^echo$/],
+      ['csharp', 'public class Sample {}', /^class$/],
+    ];
+    writeFileSync(file, '# T\n\n' + samples.map(([language, code]) => `\`\`\`${language}\n${code}\n\`\`\`\n`).join('\n'));
+    const spans = md(page, 'cm-md-codeblock').locator('span');
+    for (const [, , text] of samples) await spans.filter({ hasText: text }).waitFor();
   });
 });
 
@@ -279,7 +314,7 @@ test('Markdown code blocks can use their own font size', { timeout: 120000 }, ()
   });
   const blocks = md(page, 'cm-md-codeblock');
   const codeFont = { fontSize: '12px', lineHeight: '18px' };
-  assert.deepEqual(await font(blocks.locator('.hljs-keyword')), codeFont);
+  assert.deepEqual(await font(blocks.locator('span').filter({ hasText: /^const$/ })), codeFont);
   assert.deepEqual(await font(blocks.filter({ hasText: 'indented code' })), codeFont);
   const markdownFont = { fontSize: '13px', lineHeight: '20px' };
   assert.deepEqual(await font(codeContent(shownPanel(page))), markdownFont);
@@ -336,6 +371,7 @@ test('the caret inside a code block reads it as raw source and leaving renders i
   await lineBoxes(shownPanel(page)).nth(2).click();
   await until(async () => (await lineBoxes(shownPanel(page)).filter({ hasText: '```ts' }).count()) > 0);
   assert.equal(await md(page, 'cm-md-codeblock').count(), 0);
+  assert.equal(await lineBoxes(shownPanel(page)).filter({ hasText: 'const a = 1;' }).locator('span').count(), 0);
   await lineBoxes(shownPanel(page)).filter({ hasText: 'tail' }).click();
   await until(async () => (await lineBoxes(shownPanel(page)).filter({ hasText: '```ts' }).count()) === 0);
   assert.ok(await md(page, 'cm-md-codeblock').count() > 0);
@@ -365,13 +401,13 @@ test('a table is drawn as a bordered grid with alignment and inline marks', { ti
 
 test('a table cell keeps an escaped pipe and reads its inline marks from the tree', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-table-tree', lists, async ({ home, page, errors }) => {
   const file = join(home, 'tabletree.md');
-  await showWritten(page, file, '| a | b |\n| --- | --- |\n| p\\|q | **x** |\n\ntail\n', 'tail');
+  await showWritten(page, file, '| a | b |\n| --- | --- |\n| p\\|q | [**x**](https://example.org) |\n\ntail\n', 'tail');
   await lineBoxes(shownPanel(page)).nth(4).click();
   await until(async () => (await tableGrid(shownPanel(page)).count()) > 0);
   const cells = tableCells(shownPanel(page));
   assert.equal(await cells.count(), 2);
   assert.equal(await cells.nth(0).innerText(), 'p|q');
-  assert.ok(await cells.nth(1).locator('strong.cm-md-bold').count() > 0);
+  assert.ok(await cells.nth(1).getByRole('link', { name: 'x' }).locator('strong.cm-md-bold').count() > 0);
   assert.equal(await cells.nth(1).innerText(), 'x');
   assert.deepEqual(errors, []);
 }));

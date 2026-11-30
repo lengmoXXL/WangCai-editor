@@ -12,6 +12,9 @@ const tokenTags: Record<string, Tag> = {
   constant: tags.constant(tags.variableName),
   'constant.builtin': tags.standard(tags.variableName),
   constructor: tags.className,
+  'diff.delta': tags.changed,
+  'diff.minus': tags.deleted,
+  'diff.plus': tags.inserted,
   embedded: tags.string,
   escape: tags.special(tags.string),
   function: tags.function(tags.variableName),
@@ -27,6 +30,12 @@ const tokenTags: Record<string, Tag> = {
   string: tags.string,
   'string.regex': tags.regexp,
   tag: tags.tagName,
+  'text.emphasis': tags.emphasis,
+  'text.reference': tags.link,
+  'text.strong': tags.strong,
+  'text.task': tags.atom,
+  'text.title': tags.heading,
+  'text.uri': tags.url,
   type: tags.typeName,
   variable: tags.variableName,
   'variable.builtin': tags.standard(tags.variableName),
@@ -49,6 +58,7 @@ export function syntaxLanguage(context: UiContext, id: string, rule: SyntaxLangu
       const props: (NodePropSource | [NodeProp<unknown>, unknown])[] = [];
       const tag = capture && (tokenTags[capture] ?? tokenTags[capture.split('.')[0]]);
       if (tag && !name.includes(' ')) props.push(styleTags({ [`${JSON.stringify(name)}/...`]: tag }));
+      if (name === 'CodeText') props.push(styleTags({ 'CodeText!': tags.content }));
       if (Object.hasOwn(closes, name)) props.push([NodeProp.closedBy, [closes[name]]]);
       if (Object.hasOwn(opens, name)) props.push([NodeProp.openedBy, [opens[name]]]);
       type = NodeType.define({ name, id: types.size + 2, props });

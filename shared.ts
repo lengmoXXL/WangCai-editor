@@ -18,10 +18,13 @@ export type SearchHit = { path: string; line: number; column: number; text: stri
 // Local images cross the same JSON channel.
 export type ImageBytes = { mime: string; data: string };
 
-export type SyntaxLanguage = {
-  names: string[];
-  wasm?: string;
+export type SyntaxGrammar = {
+  wasm: string;
   queries?: string[];
+};
+export type SyntaxLanguage = SyntaxGrammar & {
+  names: string[];
+  inline?: SyntaxGrammar;
   comment?: string | string[];
 };
 export type SyntaxLanguages = Record<string, SyntaxLanguage>;
