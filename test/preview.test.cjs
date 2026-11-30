@@ -99,12 +99,12 @@ test('the toggle swaps the rendered page for its source and back', { timeout: 12
 
 test('a task checkbox ticks the task over in the file', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-task', lists, async ({ home, page, errors }) => {
   const file = join(home, 'task.md');
-  await showWritten(page, file, '- [ ] a task\n\nplain\n', 'a task');
+  await showWritten(page, file, '-   [ ]   a task\n\nplain\n', 'a task');
   // The caret leaves the task line so its checkbox is drawn, then the checkbox is clicked.
   await lineBoxes(shownPanel(page)).nth(2).click();
   await until(async () => (await taskBoxes(shownPanel(page)).count()) > 0);
   await taskBoxes(shownPanel(page)).click();
-  await until(() => readFileSync(file, 'utf8').startsWith('- [x] a task'));
+  await until(() => readFileSync(file, 'utf8').startsWith('-   [x]   a task'));
   assert.deepEqual(errors, []);
 }));
 
@@ -125,22 +125,77 @@ test('a task checkbox answers the keyboard, shows a focus ring and falls back un
   assert.deepEqual(errors, []);
 }));
 
-test('a task checkbox sits on the text centreline and its source marker reads blue', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-task-align', lists, async ({ home, page, errors }) => {
+const listTextLeft = (line, text) => line.evaluate((el, text) => {
+  const source = el.lastChild;
+  const offset = source.textContent.indexOf(text);
+  const range = document.createRange();
+  range.setStart(source, offset);
+  range.setEnd(source, offset + 1);
+  return range.getBoundingClientRect().left;
+}, text);
+
+test('unordered list dots and task checkboxes share a marker column', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-task-align', lists, async ({ home, page, errors }) => {
   const file = join(home, 'taskalign.md');
-  await showWritten(page, file, '# T\n\n- [x] 视图\n- [ ] item2\n', 'T');
-  await lineBoxes(shownPanel(page)).nth(0).click();
-  await until(async () => (await taskBoxes(shownPanel(page)).count()) > 0);
-  const delta = await taskCentreDelta(shownPanel(page));
+  await showWritten(page, file, '# T\n\n-   [x] 视图\n- [ ]   item2\n-   item3\n    wide continuation\n    -    [ ] child task\n    *    child item\n\n+ another item\n  continued text\n', 'T');
+  const panel = shownPanel(page);
+  const lines = lineBoxes(panel);
+  await lines.first().click();
+  const delta = await taskCentreDelta(panel);
   // The chosen baseline offset leaves the box under a pixel off the centreline; a whole pixel still catches a real misplacement.
   assert.ok(delta <= 1, `checkbox off the text centreline by ${delta}px`);
-  // The caret line reads the marker as source; its hue is the heading blue, not the numeric yellow.
-  await lineBoxes(shownPanel(page)).nth(3).click();
-  await until(async () => (await taskMarkers(shownPanel(page)).count()) > 0);
+  const row = text => lines.filter({ hasText: text });
+  const markerCenter = (text, selector) => row(text).locator(selector).evaluate(el => {
+    const { x, width } = el.getBoundingClientRect();
+    return x + width / 2;
+  });
+  for (const [task, bullet] of [['视图', 'item3'], ['item2', 'another item'], ['child task', 'child item']]) {
+    assert.equal(await markerCenter(task, '.cm-md-task'), await markerCenter(bullet, '.cm-md-bullet'));
+    assert.equal(await listTextLeft(row(task), task), await listTextLeft(row(bullet), bullet));
+  }
+  for (const [first, rest] of [['another item', 'continued text'], ['item3', 'wide continuation']]) {
+    const continuation = await listTextLeft(row(rest), rest);
+    const textLeft = await listTextLeft(row(first), first);
+    assert.ok(Math.abs(continuation - textLeft) < 0.1, `continuation of "${first}" starts at ${continuation} instead of ${textLeft}`);
+  }
+  const dots = panel.locator('.cm-md-bullet');
+  assert.deepEqual(await dots.allTextContents(), ['•', '•', '•']);
+  const rgb = await dots.first().evaluate(el => {
+    const paint = document.createElement('canvas').getContext('2d');
+    paint.fillStyle = getComputedStyle(el).color;
+    paint.fillRect(0, 0, 1, 1);
+    return Array.from(paint.getImageData(0, 0, 1, 1).data.slice(0, 3));
+  });
+  assert.deepEqual(rgb, [rgb[0], rgb[0], rgb[0]]);
+  const bulletLine = lines.filter({ hasText: 'item3' });
+  await bulletLine.locator('.cm-md-bullet').click();
+  await until(async () => (await bulletLine.innerText()).trim() === '-   item3');
+  await lines.nth(3).click();
   const [marker, heading] = await Promise.all([
-    taskMarkers(shownPanel(page)).last().evaluate((el) => getComputedStyle(el).color),
+    taskMarkers(panel).last().evaluate((el) => getComputedStyle(el).color),
     md(page, 'cm-md-h1').evaluate((el) => getComputedStyle(el).color),
   ]);
   assert.equal(marker, heading);
+  assert.deepEqual(errors, []);
+}));
+
+test('ordered list previews count from each list’s first marker', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-list-numbers', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'ordered.md');
+  const source = '# Lists\n\n> 4. first\n>    continuation\n>\n>    7) nested\n>    7) child\n>\n> 1. [ ] task\n> 1. last\n\n0) zero\n9) next\n';
+  await showWritten(page, file, source, 'Lists');
+  const numbers = md(page, 'cm-md-list-number');
+  await until(async () => (await numbers.allTextContents()).join(' ') === '4. 7) 8) 6. 0) 1)');
+  const scale = await numbers.first().evaluate(el => parseFloat(getComputedStyle(el).fontSize) /
+    parseFloat(getComputedStyle(el.closest('.cm-line')).fontSize));
+  assert.ok(Math.abs(scale - 0.85) < 0.01, `number scale is ${scale}`);
+  const lines = lineBoxes(shownPanel(page));
+  const first = await listTextLeft(lines.filter({ hasText: 'first' }), 'first');
+  const continuation = await listTextLeft(lines.filter({ hasText: 'continuation' }), 'continuation');
+  assert.ok(Math.abs(first - continuation) < 0.1, `ordered continuation starts at ${continuation} instead of ${first}`);
+  await numbers.filter({ hasText: /^6\.$/ }).click();
+  await until(async () => (await lines.filter({ hasText: '1. last' }).count()) === 1);
+  await lines.first().click();
+  writeFileSync(file, source.replace('> 4. first', '> 9. first'));
+  await until(async () => (await numbers.allTextContents()).join(' ') === '9. 7) 8) 11. 0) 1)');
   assert.deepEqual(errors, []);
 }));
 

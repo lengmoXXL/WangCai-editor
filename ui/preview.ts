@@ -66,8 +66,24 @@ class ImageWidget extends WidgetType {
   ignoreEvent() { return false; }
 }
 
+function listMarkerDOM(prefix: string, marker: HTMLElement, numbered = false) {
+  const slot = document.createElement('span');
+  slot.className = 'cm-md-list-slot';
+  slot.dataset.prefix = prefix;
+  if (numbered) {
+    slot.classList.add('cm-md-list-number-slot');
+    slot.append(marker);
+  } else {
+    const shape = document.createElement('span');
+    shape.className = 'cm-md-list-shape';
+    shape.append(marker);
+    slot.append(shape);
+  }
+  return slot;
+}
+
 class TaskWidget extends WidgetType {
-  constructor(readonly checked: boolean) { super(); }
+  constructor(readonly checked: boolean, readonly prefix: string) { super(); }
   toDOM(view: EditorView) {
     const box = document.createElement('input');
     box.type = 'checkbox';
@@ -87,10 +103,39 @@ class TaskWidget extends WidgetType {
       event.stopPropagation();
       tick();
     });
-    return box;
+    return listMarkerDOM(this.prefix, box);
   }
-  eq(other: TaskWidget) { return other.checked === this.checked; }
+  eq(other: TaskWidget) { return other.checked === this.checked && other.prefix === this.prefix; }
   ignoreEvent() { return false; }
+}
+
+class ListMarkerWidget extends WidgetType {
+  constructor(readonly label: string, readonly prefix: string, readonly numbered = false) { super(); }
+  toDOM() {
+    const marker = document.createElement('span');
+    marker.className = this.numbered ? 'cm-md-list-number' : 'cm-md-bullet';
+    marker.textContent = this.label;
+    return listMarkerDOM(this.prefix, marker, this.numbered);
+  }
+  eq(other: ListMarkerWidget) { return other.label === this.label && other.prefix === this.prefix && other.numbered === this.numbered; }
+  ignoreEvent() { return false; }
+}
+
+const listNumbers = new NodeWeakMap<Map<number, number>>();
+function orderedListNumber(list: SyntaxNode, from: number, doc: Text) {
+  let numbers = listNumbers.get(list);
+  if (!numbers) {
+    numbers = new Map();
+    let number: number | undefined;
+    for (const item of list.getChildren('ListItem')) {
+      const mark = item.getChild('ListMark');
+      if (!mark) continue;
+      number ??= parseInt(doc.sliceString(mark.from, mark.to), 10);
+      numbers.set(mark.from - list.from, number++);
+    }
+    listNumbers.set(list, numbers);
+  }
+  return numbers.get(from - list.from);
 }
 
 type Seg = { text: string } | { cls: string; href?: string; children: Seg[] };
@@ -474,8 +519,32 @@ function render(state: EditorState, from: number, to: number, needReferences: ()
       }
       if (name === 'TaskMarker') {
         const checked = /\[[xX]\]/.test(doc.sliceString(from, to));
-        syntax(from, to, new TaskWidget(checked));
+        const row = doc.lineAt(from);
+        const textStart = row.to - doc.sliceString(to, row.to).replace(/^[ \t]+/, '').length;
+        const mark = node.node.parent?.prevSibling;
+        const prefix = mark?.name === 'ListMark' && mark.from >= row.from ? doc.sliceString(mark.from, from) : '- ';
+        syntax(from, textStart, new TaskWidget(checked, prefix));
         return false;
+      }
+      if (name === 'ListMark') {
+        const content = node.node.nextSibling;
+        const sameLine = content && content.from <= doc.lineAt(to).to ? content : null;
+        if (sameLine?.name === 'Task') {
+          syntax(from, sameLine.from);
+          return;
+        }
+        if (revealed(from, to)) return;
+        const list = node.node.parent?.parent;
+        if (list?.name !== 'OrderedList') {
+          const prefix = sameLine ? doc.sliceString(from, sameLine.from) : '- ';
+          replace(from, sameLine?.from ?? to, new ListMarkerWidget('•', prefix));
+          return;
+        }
+        const number = orderedListNumber(list, from, doc);
+        if (number === undefined) return;
+        const label = `${number}${doc.sliceString(to - 1, to)}`;
+        replace(from, to, new ListMarkerWidget(label, doc.sliceString(from, to), true));
+        return;
       }
       if (name === 'Blockquote') {
         const first = doc.lineAt(from).number;
@@ -539,12 +608,6 @@ function render(state: EditorState, from: number, to: number, needReferences: ()
       }
       if (name === 'EmphasisMark' || name === 'CodeMark' || name === 'StrikethroughMark' || name === 'QuoteMark') {
         syntax(from, to);
-        return;
-      }
-      if (name === 'ListMark') {
-        // A task item's bullet gives way to its checkbox; any other list keeps its mark, drawn in the accent.
-        if (/^\s*\[[ xX]\]/.test(doc.sliceString(to, to + 4))) syntax(from, to);
-        else mark(from, to, 'cm-md-bullet');
         return;
       }
     },
