@@ -44,7 +44,7 @@ config: { fontSizes: { markdown: { size: 13, codeSize: 12 } } },
 
 ## 语法高亮
 
-文件和 Markdown 代码围栏共用 `~/.local/share/wangcai/data/editor/tree-sitter.json` 的语言表，表外内容按纯文本显示。新增语言时，编辑这个文件，再点编辑器页头的「加载语法高亮配置」。`names` 填不带点的后缀、完整文件名或围栏语言名，`wasm` 填语法文件，`queries` 填高亮查询文件列表。资源可写 URL 或相对于配置文件的路径。
+文件和 Markdown 代码围栏共用 `~/.local/share/wangcai/data/editor/tree-sitter.json` 的语言表。Bazel 的 `BUILD`、`WORKSPACE`、`*.bazel` 和 `*.bzl` 默认使用 Starlark 高亮。打开文件时会自动加载所需语法。页头的语言缩写灰色表示未加载，闪动表示正在加载，蓝色表示已加载。悬停可查看完整的 Tree-sitter 语言 ID 和状态。`names` 填不带点的后缀、完整文件名或围栏语言名，`wasm` 填语法文件，`queries` 填高亮查询文件列表。URL 资源按地址缓存。本地资源可写相对于配置文件的路径，每次加载时重新读取。
 
 ## 键
 

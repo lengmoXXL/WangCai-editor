@@ -1,6 +1,6 @@
 import { highlightingFor, syntaxTree } from '@codemirror/language';
 import { Compartment, EditorSelection, Facet, RangeSet, StateField, type EditorState, type Range, type Text } from '@codemirror/state';
-import { NodeWeakMap, type SyntaxNode } from '@lezer/common';
+import { NodeWeakMap, type SyntaxNode, type Tree } from '@lezer/common';
 import { highlightTree } from '@lezer/highlight';
 import { Decoration, EditorView, GutterMarker, ViewPlugin, WidgetType, gutterLineClass, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { cursorLineDown, cursorLineUp, selectLineDown, selectLineUp } from '@codemirror/commands';
@@ -386,10 +386,8 @@ const rangeRevealed = (active: Set<number>, doc: Text, from: number, to: number)
 const savedReferences = new WeakMap<ReturnType<typeof syntaxTree>, Map<string, string>>();
 const referenceKey = (label: string) => label.replace(/[\t\n\r ]+/g, ' ').replace(/^ | $/g, '').toLowerCase().toUpperCase();
 
-function render(state: EditorState, from: number, to: number): DecorationSet {
+function render(state: EditorState, tree: Tree, from: number, to: number): DecorationSet {
   const doc = state.doc;
-  const tree = syntaxTree(state);
-  if (!tree.type.isTop) return Decoration.none;
   // The first property distinguishes frontmatter from a leading rule followed by prose.
   let fmLast = 0;
   if (doc.lines >= 2 && doc.line(1).text.trim() === '---') {
@@ -597,7 +595,8 @@ const previewDecorations = ViewPlugin.fromClass(class {
   decorations: DecorationSet;
   private moveVertically: EditorView['moveVertically'];
   constructor(private view: EditorView) {
-    this.decorations = this.build(view);
+    const tree = syntaxTree(view.state);
+    this.decorations = tree.length < view.state.doc.length ? Decoration.none : this.build(view, tree);
     this.moveVertically = view.moveVertically;
     // Collapsed source rows have no height. Correct the geometric step here so Vim can still apply counts and operators.
     view.moveVertically = (start, forward, distance) => {
@@ -621,14 +620,16 @@ const previewDecorations = ViewPlugin.fromClass(class {
   }
   destroy() { this.view.moveVertically = this.moveVertically; }
   update(u: ViewUpdate) {
-    if (u.viewportChanged || u.docChanged || u.selectionSet || syntaxTree(u.startState) !== syntaxTree(u.state)
-        || u.transactions.some(tr => tr.reconfigured)) {
-      this.decorations = this.build(u.view);
+    const tree = syntaxTree(u.state);
+    if (tree.length < u.state.doc.length) {
+      if (u.docChanged) this.decorations = this.decorations.map(u.changes);
+    } else if (u.viewportChanged || u.docChanged || u.selectionSet || syntaxTree(u.startState) !== tree || u.transactions.some(tr => tr.reconfigured)) {
+      this.decorations = this.build(u.view, tree);
     }
   }
-  private build(view: EditorView) {
+  private build(view: EditorView, tree: Tree) {
     const { from, to } = previewRange(view);
-    return render(view.state, from, to);
+    return render(view.state, tree, from, to);
   }
 }, { decorations: plugin => plugin.decorations });
 
@@ -638,11 +639,11 @@ class TableGutterMarker extends GutterMarker {
   elementClass = 'cm-md-table-gutter';
 }
 const tableGutterMarker = new TableGutterMarker();
-const tableGutterMarks = (state: EditorState): RangeSet<GutterMarker> => {
+const tableGutterMarks = (state: EditorState, tree: Tree): RangeSet<GutterMarker> => {
   const doc = state.doc;
   const active = activeLines(state);
   const marks: Range<GutterMarker>[] = [];
-  syntaxTree(state).iterate({
+  tree.iterate({
     enter: (node) => {
       if (node.name !== 'Table') return;
       if (rangeRevealed(active, doc, node.from, node.to)) return;
@@ -653,8 +654,12 @@ const tableGutterMarks = (state: EditorState): RangeSet<GutterMarker> => {
   return RangeSet.of(marks, true);
 };
 const tableGutter = StateField.define<RangeSet<GutterMarker>>({
-  create: tableGutterMarks,
-  update: (value, tr) => (tr.docChanged || tr.selection || syntaxTree(tr.state) !== syntaxTree(tr.startState) ? tableGutterMarks(tr.state) : value),
+  create: state => tableGutterMarks(state, syntaxTree(state)),
+  update: (value, tr) => {
+    const tree = syntaxTree(tr.state);
+    if (tree.length < tr.state.doc.length) return value.map(tr.changes);
+    return tr.docChanged || tr.selection || tree !== syntaxTree(tr.startState) ? tableGutterMarks(tr.state, tree) : value;
+  },
   provide: (field) => gutterLineClass.from(field),
 });
 

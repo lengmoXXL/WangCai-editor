@@ -4,14 +4,14 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import esbuild from 'esbuild';
 import languages from './languages.json' with { type: 'json' };
+import { syntaxSources } from './syntax-sources.mjs';
 
 const source = import.meta.dirname;
 
 // Built-in languages are available on the first launch, including offline.
 const grammarCache = join(source, '.tree-sitter-build');
 await mkdir(grammarCache, { recursive: true });
-const urls = new Set(Object.values(languages).flatMap(({ wasm, queries, inline }) =>
-  [wasm, ...queries, ...(inline ? [inline.wasm, ...inline.queries] : [])]));
+const urls = new Set(Object.values(languages).flatMap(syntaxSources));
 const syntaxAssets = Object.fromEntries(await Promise.all([...urls].map(async (url) => {
   const path = join(grammarCache, createHash('sha256').update(url).digest('hex'));
   let bytes;
@@ -38,10 +38,11 @@ const uiOptions = {
   define: { 'process.env.NODE_ENV': '"production"' },
 };
 
-// The app loads what this writes: main.cjs runs in the main process, ui.js is the renderer entry and
-// ui.css sits next to it. Everything the runtime needs is bundled, so the app never needs this repository's
-// dependencies and never compiles a plugin itself.
-await esbuild.build({ ...mainOptions, absWorkingDir: source, entryPoints: ['main/index.ts'], outfile: join(source, 'main.cjs') });
+// The app loads main.cjs and ui.js with ui.css. The main process starts syntax.cjs to parse files off its event loop.
+await esbuild.build({
+  ...mainOptions, absWorkingDir: source, outdir: source, outExtension: { '.js': '.cjs' },
+  entryPoints: { main: 'main/index.ts', syntax: 'main/syntax-worker.ts' },
+});
 await esbuild.build({
   ...uiOptions, absWorkingDir: source, outdir: source,
   entryPoints: { ui: 'ui/index.tsx' },

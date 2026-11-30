@@ -42,7 +42,9 @@
     "names": ["html", "htm"],
     "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-html@0.23.2/tree-sitter-html.wasm",
     "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-html@0.23.2/queries/highlights.scm"],
-    "comment": ["<!--", "-->"]
+    "injections": ["https://cdn.jsdelivr.net/npm/tree-sitter-html@0.23.2/queries/injections.scm"],
+    "comment": ["<!--", "-->"],
+    "indentAfter": "<(?!area\\b|base\\b|br\\b|col\\b|embed\\b|hr\\b|img\\b|input\\b|link\\b|meta\\b|param\\b|source\\b|track\\b|wbr\\b)([a-z][\\w:-]*)(?:\\s+(?:[^<>\"']|\"[^\"]*\"|'[^']*')*)?(?<!/)>\\s*$"
   },
   "css": {
     "names": ["css", "less"],
@@ -54,6 +56,13 @@
     "names": ["py", "python", "python-repl", "pycon"],
     "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-python@0.25.0/tree-sitter-python.wasm",
     "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-python@0.25.0/queries/highlights.scm"],
+    "comment": "#",
+    "indentAfter": ":\\s*$"
+  },
+  "starlark": {
+    "names": ["starlark", "star", "bzl", "bazel", "build", "workspace"],
+    "wasm": "https://github.com/tree-sitter-grammars/tree-sitter-starlark/releases/download/v1.3.0/tree-sitter-starlark.wasm",
+    "queries": ["https://raw.githubusercontent.com/tree-sitter-grammars/tree-sitter-starlark/v1.3.0/queries/highlights.scm"],
     "comment": "#"
   },
   "rust": {
@@ -90,7 +99,8 @@
     "names": ["yaml", "yml"],
     "wasm": "https://cdn.jsdelivr.net/npm/@tree-sitter-grammars/tree-sitter-yaml@0.7.1/tree-sitter-yaml.wasm",
     "queries": ["https://cdn.jsdelivr.net/npm/@tree-sitter-grammars/tree-sitter-yaml@0.7.1/queries/highlights.scm"],
-    "comment": "#"
+    "comment": "#",
+    "indentAfter": ":\\s*$|^\\s*-\\s+[^:]+:\\s+\\S"
   },
   "shell": {
     "names": ["sh", "bash", "zsh", "shell", "shellsession", "console", ".bashrc", ".zshrc", ".profile"],

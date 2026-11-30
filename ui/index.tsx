@@ -4,12 +4,12 @@ import { Annotation, Compartment, EditorState, Prec, Transaction } from '@codemi
 import { EditorView, keymap } from '@codemirror/view';
 import { Vim, getCM, type CodeMirrorV } from '@replit/codemirror-vim';
 import { createRoot } from 'react-dom/client';
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import type { Theme, WorkspaceActive } from '@lengmoxxl/sdk';
 import { bindKeys } from '@lengmoxxl/sdk/keys';
 import type { TabRecord, UiContext } from '@lengmoxxl/sdk/channel';
 import { LanguageServices, serviceFor, type DisplayedFile, type LocationFeature, type LspPosition, type ServiceStatus, type Target } from './lsp';
-import { languageOf, modeFor, trackModes } from './mode';
+import { languageOf, modeFor, subscribeModes, trackModes } from './mode';
 import { markdownPreview } from './preview';
 import { editorTheme, trackTheme } from './theme';
 import { cursorPosition, mapVimAction, restorePosition, viewChrome, viewOf } from './view';
@@ -17,7 +17,7 @@ import { DiffView, parseGitUri } from './diff';
 import { fileBuffers, type OpenFile } from './files';
 import { Search, searchLocationKey } from './search';
 import { fileKey, type FileClick, type GitUri, type History, type HistoryEntry } from '../shared';
-import { Address, Glass, Navigation, Notice, Overlay, SyntaxSetup, pageOf, useNotice, writing, type Navigate, type PageProps } from './chrome';
+import { Address, Glass, Navigation, Notice, Overlay, pageOf, useNotice, writing, type Navigate, type PageProps } from './chrome';
 import './style.css';
 
 const identity = { id: 'editor', title: '编辑器' };
@@ -391,8 +391,9 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
   const buffer = opened?.buffer;
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const [notice, report] = useNotice();
-  const markdown = languageOf(file.path) === 'markdown';
-  const [preview, setPreview] = useState(markdown);
+  const markdown = useSyncExternalStore(subscribeModes, () => languageOf(file.path)) === 'markdown';
+  const [previewEnabled, setPreviewEnabled] = useState(true);
+  const preview = markdown && previewEnabled;
 
   const key = fileKey(file);
   useLayoutEffect(() => {
@@ -407,7 +408,7 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
   const error = buffer?.text !== undefined ? buffer.error : '';
   return <section className="editor" aria-label="编辑器">
     <Navigation context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} dirty={buffer?.dirty ?? false}
-      markdown={markdown} preview={preview} togglePreview={() => setPreview((on) => !on)}
+      markdown={markdown} preview={preview} togglePreview={() => setPreviewEnabled(on => !on)}
       refresh={() => buffer?.read()} report={report} lsp={<LspStatus file={file} report={report} />} />
     <div className="editor-main">
       <Notice text={buffer?.dirty && error ? `写回失败\n${error}\n解决后按 :w 重试` : error || notice} />
@@ -423,10 +424,9 @@ function EmptyPage({ context, base, navigate, loading, workspaceError, openSearc
   return <section className="editor" aria-label="编辑器">
     <header className="editor-header">
       <Address context={context} base={base} navigate={navigate} report={report} />
-      <div className="editor-tail">
-        <SyntaxSetup context={context} report={report} />
-        {base && openSearch && <button className="editor-icon" aria-label="搜索" title="搜索" onClick={openSearch}><Glass /></button>}
-      </div>
+      {base && openSearch && <div className="editor-tail">
+        <button className="editor-icon" aria-label="搜索" title="搜索" onClick={openSearch}><Glass /></button>
+      </div>}
     </header>
     <Notice text={notice} />
     <div className="file-message" role={workspaceError ? 'alert' : undefined}>

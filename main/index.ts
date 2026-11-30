@@ -37,7 +37,7 @@ export function activate(context: MainContext) {
 
   const handlers = [
     ...registerSearch(context, machines),
-    ...registerSyntax(context, lifetime.signal),
+    ...registerSyntax(context),
     context.ui.handle('diff', (request: DiffRequest) =>
       withConnection(request.machine, connection => readDiff(connection, request))),
   ];

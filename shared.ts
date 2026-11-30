@@ -21,14 +21,26 @@ export type ImageBytes = { mime: string; data: string };
 export type SyntaxGrammar = {
   wasm: string;
   queries?: string[];
+  injections?: string[];
 };
 export type SyntaxLanguage = SyntaxGrammar & {
   names: string[];
   inline?: SyntaxGrammar;
   comment?: string | string[];
+  indentAfter?: string;
 };
 export type SyntaxLanguages = Record<string, SyntaxLanguage>;
+export type SyntaxStatus = { language?: string; abbreviation?: string; installed: boolean };
 export type SyntaxToken = { name: string; from: number; to: number; capture?: string; children?: SyntaxToken[] };
+
+export const languageNamed = (languages: SyntaxLanguages, lowercaseName: string) => Object.entries(languages)
+  .find(([, rule]) => rule.names.includes(lowercaseName))?.[0];
+
+export function languageForPath(languages: SyntaxLanguages, path: string) {
+  const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+  const extension = name.slice(name.lastIndexOf('.') + 1);
+  return languageNamed(languages, name) ?? languageNamed(languages, extension);
+}
 
 // Different hosts can share a machine ID.
 export const machineKey = (machine: FileClick['machine']) => `${machine.id}|${machine.host ?? ''}`;

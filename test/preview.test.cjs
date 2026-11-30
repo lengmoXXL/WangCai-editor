@@ -76,7 +76,8 @@ test('a markdown file opens rendered, and the caret line keeps its syntax', { ti
 
 test('Enter continues Markdown lists in the preview and the source view', { timeout: 120000 }, () => withWindow('wangcai-editor-list-enter', lists, async ({ home, page, errors }) => {
   const file = join(home, 'lists.md');
-  await showWritten(page, file, '# Tasks\n\n- first item\n- [x] completed task\n', 'first item');
+  await showWritten(page, file, '# Tasks\n\n- first item\n- [x] completed task\n\n```yaml\n- name: sample\n```\n', 'first item');
+  await md(page, 'cm-md-bullet').waitFor();
   const lines = lineBoxes(shownPanel(page));
   for (const [line, text, next] of [
     ['first item', 'next item', '- next item'],
@@ -90,6 +91,13 @@ test('Enter continues Markdown lists in the preview and the source view', { time
     await until(() => readFileSync(file, 'utf8').includes(`\n${next}\n`));
     if (line === 'first item') await previewToggle(page).click();
   }
+  await lines.filter({ hasText: 'name: sample' }).click();
+  await page.keyboard.press('A');
+  await page.keyboard.type('x');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('  target: dev');
+  await page.keyboard.press('Escape');
+  await until(() => readFileSync(file, 'utf8').includes('- name: samplex\n  target: dev\n'));
   assert.deepEqual(errors, []);
 }));
 

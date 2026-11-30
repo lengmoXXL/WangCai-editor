@@ -1,6 +1,8 @@
 node_modules/
 main.cjs
 main.cjs.map
+syntax.cjs
+syntax.cjs.map
 ui.js
 ui.js.map
 ui.css

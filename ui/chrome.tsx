@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
-import { directoryOf, type FileClick, type HistoryEntry } from '../shared';
+import { directoryOf, type FileClick, type HistoryEntry, type SyntaxStatus } from '../shared';
 
 // An explicit departure lets Back return to the jump site.
 export type Navigate = (file: HistoryEntry, departure?: HistoryEntry) => void;
@@ -54,21 +54,52 @@ export function Notice({ text }: { text: string }) {
   return text ? <div className="notice" role="alert">{text}</div> : null;
 }
 
-export function SyntaxSetup({ context, report }: { context: UiContext; report: (message: string) => void }) {
+function SyntaxIndicator({ context, path }: { context: UiContext; path: string }) {
+  const detailId = useId();
+  const [syntax, setSyntax] = useState<SyntaxStatus>();
   const [preparing, setPreparing] = useState(false);
-  return <button className="editor-icon" aria-label="加载语法高亮配置" title={preparing ? '正在准备语法高亮…' : '加载语法高亮配置'}
-    disabled={preparing} onClick={async () => {
-      setPreparing(true);
-      report('');
+  const [failure, setFailure] = useState('');
+  useEffect(() => {
+    let live = true;
+    let checking = false;
+    const refresh = async () => {
+      if (checking) return;
+      checking = true;
       try {
-        await context.ui.request('syntax-prepare');
-        report('语法高亮已更新');
+        const next = await context.ui.request<SyntaxStatus>('syntax-status', path);
+        if (!live) return;
+        setSyntax(next);
+        setFailure('');
+        if (next.language && !next.installed) {
+          setPreparing(true);
+          await context.ui.request('syntax-prepare', path);
+          const loaded = await context.ui.request<SyntaxStatus>('syntax-status', path);
+          if (live) setSyntax(loaded);
+        }
       } catch (error) {
-        report(`加载语法高亮配置失败\n${error instanceof Error ? error.message : String(error)}`);
-      } finally { setPreparing(false); }
-    }}>
-    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5.5 4-3.5 4 3.5 4m5-8L14 8l-3.5 4m-1-10-3 12" /></svg>
-  </button>;
+        if (live) setFailure(error instanceof Error ? error.message : String(error));
+      } finally {
+        checking = false;
+        if (live) setPreparing(false);
+      }
+    };
+    void refresh();
+    window.addEventListener('focus', refresh);
+    return () => {
+      live = false;
+      window.removeEventListener('focus', refresh);
+    };
+  }, [context, path]);
+  if (!syntax?.language) return null;
+  const state = preparing ? 'loading' : syntax.installed ? 'ready' : 'pending';
+  const status = preparing ? '正在加载 Tree-sitter…' : syntax.installed ? 'Tree-sitter 已加载'
+    : failure ? `加载 Tree-sitter 失败\n${failure}` : 'Tree-sitter 未加载';
+  return <div className="editor-syntax-wrap">
+    <span className="editor-syntax" data-state={state} role="status" aria-label="语法高亮" aria-describedby={detailId} tabIndex={0}>
+      {syntax.abbreviation}
+    </span>
+    <div className="editor-syntax-detail" role="tooltip" id={detailId} aria-live="polite">{syntax.language} · {status}</div>
+  </div>;
 }
 
 export function Overlay({ className, role, label, at, onClose, children }: {
@@ -129,7 +160,7 @@ export function Navigation({ context, file, navigate, back, forward, openSearch,
     {dirty && <span className="editor-dirty" role="status" aria-label="有未写回的改动" title="有未写回的改动">*</span>}
     <div className="editor-tail">
       {lsp}
-      <SyntaxSetup context={context} report={report} />
+      <SyntaxIndicator key={file.path} context={context} path={file.path} />
       <button className="editor-icon" aria-label="打开所在目录" title="在 files 里打开当前文件所在的目录"
         onClick={() => navigate({ type: 'directory', machine: file.machine, path: directoryOf(file) })}>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5h4l1.5 2H14V12H2V4.5Z" /></svg>
