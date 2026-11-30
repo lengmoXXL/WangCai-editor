@@ -7,6 +7,7 @@ import { registerLanguageServers } from './lsp';
 import { registerFiles } from './files';
 import { readDiff } from './git';
 import { registerSearch } from './search';
+import { registerSyntax } from './syntax';
 
 // The renderer handles file-specific keys because it owns the current selection.
 export const keys = {
@@ -36,6 +37,7 @@ export function activate(context: MainContext) {
 
   const handlers = [
     ...registerSearch(context, machines),
+    ...registerSyntax(context, lifetime.signal),
     context.ui.handle('diff', (request: DiffRequest) =>
       withConnection(request.machine, connection => readDiff(connection, request))),
   ];

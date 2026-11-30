@@ -59,7 +59,6 @@ export function Search({ context, services, visited, workspace, workspaceLoading
   const { flags, needle } = mode === 'symbols'
     ? { flags: [], needle: query.slice(1).trim() }
     : rgQuery(mode === 'files' ? query : query.slice(1));
-  const options = useMemo(() => visited && serviceFor(visited), [visited && fileKey(visited)]);
   const args = JSON.stringify(flags);
   const fileRequest = useMemo(() => mode === 'files' && !workspaceLoading
     ? { machine, path: directory, args: flags } : undefined, [context, mode, workspaceLoading, scope, args]);
@@ -84,13 +83,14 @@ export function Search({ context, services, visited, workspace, workspaceLoading
     setSymbolError('');
     // A cross-file preview closes the visited document on its server. Restore it before asking for its symbols.
     if (!visitedReady) { peek(visited); setSymbols(undefined); return; }
-    if (!options || !services) { setSymbols([]); return; }
+    const options = services && serviceFor(visited);
+    if (!options) { setSymbols([]); return; }
     let alive = true;
     void services.symbols(options)
       .then((found) => { if (alive) { setSymbols(found); } })
       .catch((problem: Error) => { if (alive) { setSymbols([]); setSymbolError(problem.message); } });
     return () => { alive = false; };
-  }, [mode, options, services, visitedReady, peek, visited]);
+  }, [mode, services, visitedReady, peek, visited]);
   useEffect(() => {
     if (grepRequest === undefined) return;
     let alive = true;

@@ -1,24 +1,11 @@
-import { cpp as cppLang } from '@codemirror/lang-cpp';
-import { css } from '@codemirror/lang-css';
-import { go } from '@codemirror/lang-go';
-import { html as htmlLang } from '@codemirror/lang-html';
-import { java } from '@codemirror/lang-java';
-import { javascript } from '@codemirror/lang-javascript';
-import { json } from '@codemirror/lang-json';
 import { markdown as markdownLang, markdownLanguage } from '@codemirror/lang-markdown';
 import { InlineContext, type InlineParser } from '@lezer/markdown';
-import { python } from '@codemirror/lang-python';
-import { rust } from '@codemirror/lang-rust';
-import { yaml as yamlLang } from '@codemirror/lang-yaml';
-import { StreamLanguage } from '@codemirror/language';
-import { shell } from '@codemirror/legacy-modes/mode/shell';
-import type { Extension } from '@codemirror/state';
+import { Compartment, type Extension } from '@codemirror/state';
+import { ViewPlugin, type EditorView } from '@codemirror/view';
+import type { UiContext } from '@lengmoxxl/sdk/channel';
+import type { SyntaxLanguages } from '../shared';
+import { syntaxLanguage } from './syntax';
 
-type Language = { id: string; mode: () => Extension };
-
-const ts: Language = { id: 'typescript', mode: () => javascript({ typescript: true }) };
-const js: Language = { id: 'javascript', mode: javascript };
-const sh: Language = { id: 'shell', mode: () => StreamLanguage.define(shell) };
 // CommonMark reads CJK brackets and fullwidth stops as punctuation, which denies a closing ** its right flank when a CJK
 // letter follows it, leaving the stars raw. Read those marks as ordinary characters so CJK bold still closes.
 const flankPunctuation = (ch: string) => {
@@ -42,30 +29,38 @@ const cjkEmphasis: InlineParser = {
     return cx.addDelimiter(next === 95 ? InlineContext.emphasisUnderscore : InlineContext.emphasisAsterisk, start, pos, open, close);
   },
 };
-const md: Language = { id: 'markdown', mode: () => markdownLang({ base: markdownLanguage, extensions: { parseInline: [cjkEmphasis] } }) };
-const html: Language = { id: 'html', mode: htmlLang };
-const yaml: Language = { id: 'yaml', mode: yamlLang };
-const c: Language = { id: 'c', mode: cppLang };
-const cpp: Language = { id: 'cpp', mode: cppLang };
 
-const modes = new Map(Object.entries<Language>({
-  ts, mts: ts, cts: ts,
-  js, mjs: js, cjs: js,
-  tsx: { id: 'typescriptreact', mode: () => javascript({ typescript: true, jsx: true }) },
-  jsx: { id: 'javascriptreact', mode: () => javascript({ jsx: true }) },
-  json: { id: 'json', mode: json }, md, markdown: md,
-  html, htm: html, css: { id: 'css', mode: css },
-  py: { id: 'python', mode: python }, rs: { id: 'rust', mode: rust }, java: { id: 'java', mode: java },
-  c, h: c, cc: cpp, cpp, cxx: cpp, hpp: cpp, hh: cpp,
-  go: { id: 'go', mode: go }, yaml, yml: yaml,
-  sh, bash: sh, zsh: sh,
-  '.bashrc': sh, '.zshrc': sh, '.profile': sh,
-}));
+let languages: SyntaxLanguages;
+const listeners = new Set<() => void>();
 
-const entryFor = (path: string) => {
-  const name = path.slice(path.lastIndexOf('/') + 1);
-  return modes.get(name) ?? modes.get(name.slice(name.lastIndexOf('.') + 1).toLowerCase());
-};
+export async function trackModes(context: UiContext) {
+  languages = await context.ui.request<SyntaxLanguages>('syntax-languages');
+  return context.ui.subscribe<SyntaxLanguages>('syntax-languages', next => {
+    languages = next;
+    for (const changed of listeners) changed();
+  });
+}
 
-export const modeFor = (path: string): Extension => entryFor(path)?.mode() ?? [];
-export const languageOf = (path: string) => entryFor(path)?.id;
+export function languageOf(path: string) {
+  const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+  const extension = name.slice(name.lastIndexOf('.') + 1);
+  const entries = Object.entries(languages);
+  return (entries.find(([, rule]) => rule.names.includes(name)) ?? entries.find(([, rule]) => rule.names.includes(extension)))?.[0];
+}
+
+export function modeFor(context: UiContext, path: string): Extension {
+  const mode = new Compartment();
+  const getMode = () => {
+    const id = languageOf(path);
+    if (id === 'markdown') return markdownLang({ base: markdownLanguage, extensions: { parseInline: [cjkEmphasis] } });
+    return id ? syntaxLanguage(context, id, languages[id]) : [];
+  };
+  return [mode.of(getMode()), ViewPlugin.fromClass(class {
+    readonly changed: () => void;
+    constructor(view: EditorView) {
+      this.changed = () => view.dispatch({ effects: mode.reconfigure(getMode()) });
+      listeners.add(this.changed);
+    }
+    destroy() { listeners.delete(this.changed); }
+  })];
+}

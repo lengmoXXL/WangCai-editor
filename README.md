@@ -65,6 +65,8 @@ config: { fontSizes: { markdown: { size: 13, codeSize: 12 } } },
 
 表外的文件按纯文本显示。
 
+要新增语言，编辑 `~/.local/share/wangcai/data/editor/tree-sitter.json`，再点编辑器页头的「加载语法高亮配置」。语言 ID 下的 `names` 填文件后缀或完整文件名，`wasm` 填 Tree-sitter 语法文件，`queries` 填高亮查询文件列表。资源可写 URL 或相对于配置文件的路径。
+
 ## 键
 
 键就是 vim 的那一套（`@replit/codemirror-vim`）：插入模式改的是当前文件的文本。

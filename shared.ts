@@ -18,6 +18,15 @@ export type SearchHit = { path: string; line: number; column: number; text: stri
 // Local images cross the same JSON channel.
 export type ImageBytes = { mime: string; data: string };
 
+export type SyntaxLanguage = {
+  names: string[];
+  wasm?: string;
+  queries?: string[];
+  comment?: string | string[];
+};
+export type SyntaxLanguages = Record<string, SyntaxLanguage>;
+export type SyntaxToken = { name: string; from: number; to: number; capture?: string; children?: SyntaxToken[] };
+
 // Different hosts can share a machine ID.
 export const machineKey = (machine: FileClick['machine']) => `${machine.id}|${machine.host ?? ''}`;
 export const fileKey = (file: Pick<FileClick, 'machine' | 'path'>) => `${machineKey(file.machine)}|${file.path}`;

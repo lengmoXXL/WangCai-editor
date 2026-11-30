@@ -81,7 +81,7 @@ function DiffSurface({ context, diff, uri, reading, wrap, jumps, blocks, openFil
     const extensions = (path: string) => [
       colours.of(editorTheme(context.host.config, path)),
       wrapping.of(wrap ? EditorView.lineWrapping : []),
-      ...viewChrome, EditorState.readOnly.of(true), modeFor(path),
+      ...viewChrome, EditorState.readOnly.of(true), modeFor(context, path),
       EditorView.updateListener.of((update) => { if (update.selectionSet) rememberHere(update.view); }),
       EditorView.domEventHandlers({ focus: (_event, view) => {
         if (active && active !== view && !unified) {

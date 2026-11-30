@@ -9,7 +9,7 @@ import type { Theme, WorkspaceActive } from '@lengmoxxl/sdk';
 import { bindKeys } from '@lengmoxxl/sdk/keys';
 import type { TabRecord, UiContext } from '@lengmoxxl/sdk/channel';
 import { LanguageServices, serviceFor, type DisplayedFile, type LocationFeature, type LspPosition, type ServiceStatus, type Target } from './lsp';
-import { languageOf, modeFor } from './mode';
+import { languageOf, modeFor, trackModes } from './mode';
 import { markdownPreview } from './preview';
 import { editorTheme, trackTheme } from './theme';
 import { cursorPosition, mapVimAction, restorePosition, viewChrome, viewOf } from './view';
@@ -17,7 +17,7 @@ import { DiffView, parseGitUri } from './diff';
 import { fileBuffers, type OpenFile } from './files';
 import { Search, searchLocationKey } from './search';
 import { fileKey, type FileClick, type GitUri, type History, type HistoryEntry } from '../shared';
-import { Address, Glass, Navigation, Notice, Overlay, pageOf, useNotice, writing, type Navigate, type PageProps } from './chrome';
+import { Address, Glass, Navigation, Notice, Overlay, SyntaxSetup, pageOf, useNotice, writing, type Navigate, type PageProps } from './chrome';
 import './style.css';
 
 const identity = { id: 'editor', title: '编辑器' };
@@ -199,7 +199,7 @@ function EditorPage({ context, file, opened, peeking, navigate, report, preview 
           colours.of(editorTheme(context.host.config, file.path)),
           ...chrome,
           opened.history,
-          modeFor(file.path),
+          modeFor(context, file.path),
           server.of(link),
           previewComp.of(previewExtension),
           EditorView.updateListener.of((update) => {
@@ -423,9 +423,10 @@ function EmptyPage({ context, base, navigate, loading, workspaceError, openSearc
   return <section className="editor" aria-label="编辑器">
     <header className="editor-header">
       <Address context={context} base={base} navigate={navigate} report={report} />
-      {base && openSearch && <div className="editor-tail">
-        <button className="editor-icon" aria-label="搜索" title="搜索" onClick={openSearch}><Glass /></button>
-      </div>}
+      <div className="editor-tail">
+        <SyntaxSetup context={context} report={report} />
+        {base && openSearch && <button className="editor-icon" aria-label="搜索" title="搜索" onClick={openSearch}><Glass /></button>}
+      </div>
     </header>
     <Notice text={notice} />
     <div className="file-message" role={workspaceError ? 'alert' : undefined}>
@@ -610,6 +611,7 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
 
 export async function mount(_container: HTMLElement, context: UiContext) {
   const offTheme = trackTheme(context);
+  const offModes = await trackModes(context);
   openBuffer = fileBuffers(context);
   services = new LanguageServices(context, () => [...pages.values()].flatMap(page => page.serviceFile ? [page.serviceFile] : []));
   for (const [key, history] of Object.entries(await context.ui.request<Record<string, History>>('history'))) histories.set(key, history);
@@ -634,7 +636,7 @@ export async function mount(_container: HTMLElement, context: UiContext) {
     void context.global.publish('core:show-view', { plugin: identity.id });
   });
   return () => {
-    offActive(); offTheme();
+    offActive(); offTheme(); offModes();
     off();
     saveHistoryNow(context);
     histories.clear();
