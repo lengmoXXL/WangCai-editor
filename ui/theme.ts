@@ -27,7 +27,7 @@ export function editorTheme({ font, fontSizes }: Settings, path: string, theme =
     '&': { height: '100%', color: theme.foreground, backgroundColor: theme.background, fontSize: `${size}px` },
     '.cm-scroller': { fontFamily: font.family, lineHeight: lineHeight(size) },
     ...(codeSize !== undefined && {
-      '.cm-md-codeblock': { fontSize: `${codeSize}px`, lineHeight: lineHeight(codeSize) },
+      '.cm-md-codeblock, .cm-md-codeblock-source': { fontSize: `${codeSize}px`, lineHeight: lineHeight(codeSize) },
     }),
     // These selectors must outrank the Vim and CodeMirror base themes.
     '&.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: theme.selection },

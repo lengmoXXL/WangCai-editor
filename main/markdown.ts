@@ -117,21 +117,32 @@ export function markdownTree(source: string, root: Node, captures: Map<number, s
       return [{ name: 'Table', from, to: children[children.length - 1].to, children }, ...rest];
     }
     if (type === 'fenced_code_block') {
-      const delimiters = node.namedChildren.filter(child => child.type === 'fenced_code_block_delimiter');
+      const [opening, closing] = node.namedChildren.filter(child => child.type === 'fenced_code_block_delimiter');
       const info = node.namedChildren.find(child => child.type === 'info_string');
       const content = node.namedChildren.find(child => child.type === 'code_fence_content');
-      const children = [...block(delimiters[0]), ...(info ? block(info) : [])];
+      const children = [...block(opening), ...(info ? block(info) : [])];
       if (content) {
-        const end = Math.min(to, content.endIndex, delimiters[1]?.startIndex ?? to);
-        const part: SyntaxToken = { name: 'CodeText', from: content.startIndex, to: end };
+        const contentEnd = Math.min(content.endIndex, closing?.startIndex ?? to);
+        const part: SyntaxToken = { name: 'CodeText', from: content.startIndex, to: contentEnd };
         children.push(part);
         const language = info?.firstNamedChild?.text;
-        if (language) pending.push(code(language, textWithoutPrefixes(content, end), part.from).then(token => {
+        if (language) pending.push(code(language, textWithoutPrefixes(content, contentEnd), part.from).then(token => {
           if (token) part.children = [token];
         }));
       }
-      if (delimiters[1]) children.push(...block(delimiters[1]));
-      return [{ name: 'FencedCode', from, to, children }];
+      let fenceEnd = to;
+      if (closing) {
+        children.push(...block(closing));
+      } else {
+        fenceEnd = end;
+        if (source[end - 1] === '\n') {
+          let container = end === source.length ? node.parent : null;
+          while (container?.type === 'section') container = container.parent;
+          // Only a document-level open fence can include the implicit line at EOF.
+          if (container?.type !== 'document') fenceEnd -= 1;
+        }
+      }
+      return [{ name: 'FencedCode', from, to: fenceEnd, children }];
     }
     const children = node.namedChildren.flatMap(block);
     if (type === 'section') return children;
@@ -145,7 +156,8 @@ export function markdownTree(source: string, root: Node, captures: Map<number, s
       name = ordered ? 'OrderedList' : 'BulletList';
     }
     const capture = atx || setext ? 'text.title' : captures.get(node.id);
-    return [{ name, from, to: type === 'document' ? source.length : to, capture, children }];
+    // Viewport traversal can reach a fence's trailing blank lines only if its enclosing list or quote covers them.
+    return [{ name, from, to: type === 'document' ? source.length : Math.max(to, children.at(-1)?.to ?? to), capture, children }];
   };
   const tree = block(root)[0];
   return Promise.all(pending).then(() => tree);

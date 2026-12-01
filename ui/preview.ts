@@ -525,9 +525,12 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
       // its language as the box's top row, ruled off from the code; an unnamed fence hides both fence rows, and an indented
       // block boxes every line. The highlight is marked on top of the box's opaque background.
       if (name === 'FencedCode' || name === 'CodeBlock') {
-        if (revealed(from, to)) return false;
         const first = doc.lineAt(from).number;
         const last = doc.lineAt(to).number;
+        if (revealed(from, to)) {
+          for (let l = first; l <= last; l += 1) line(doc.line(l).from, 'cm-md-codeblock-source');
+          return false;
+        }
         const closing = name === 'FencedCode' ? node.node.lastChild : null;
         const closed = closing?.name === 'CodeMark' && closing.from !== node.node.firstChild?.from;
         const info = name === 'FencedCode' ? node.node.getChild('CodeInfo') : null;

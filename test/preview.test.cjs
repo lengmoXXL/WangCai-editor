@@ -308,25 +308,69 @@ describe('Markdown code block previews', () => {
   });
 });
 
-test('Markdown code blocks can use their own font size', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-code-size', {
+test('Markdown code blocks keep their configured font size when edited', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-code-size', {
   ...lists,
   tabs: lists.tabs.map(id => id === editorPlugin ? {
     id, config: { font: { lineHeight: 1.5 }, fontSizes: { markdown: { size: 13, codeSize: 12 } } },
   } : id),
 }, async ({ home, page, errors }) => {
   const file = join(home, 'code-size.md');
-  await showWritten(page, file, 'An `inline` snippet.\n\n```ts\nconst x = 1;\n```\n\n    indented code\n\ntail\n', 'tail');
+  const source = [
+    'An `inline` snippet.', '', '```ts', 'const x = 1;', '```', '',
+    '    indented code', '', '- Example', '', '  ~~~js', '  console.log("nested");', '  ',
+    'tail', '', '~~~ts', 'const unfinished = 1;',
+  ];
+  await showWritten(page, file, source.join('\n'), 'tail');
   const font = (locator) => locator.evaluate(el => {
     const { fontSize, lineHeight } = getComputedStyle(el);
     return { fontSize, lineHeight };
   });
   const blocks = md(page, 'cm-md-codeblock');
+  const lines = lineBoxes(shownPanel(page));
+  const fenced = lines.filter({ hasText: 'const x = 1;' });
+  const indented = lines.filter({ hasText: 'indented code' });
+  const renderedIndented = indented.and(blocks);
   const codeFont = { fontSize: '12px', lineHeight: '18px' };
-  assert.deepEqual(await font(blocks.locator('span').filter({ hasText: /^const$/ })), codeFont);
-  assert.deepEqual(await font(blocks.filter({ hasText: 'indented code' })), codeFont);
+  assert.deepEqual(await font(fenced.and(blocks).locator('span').filter({ hasText: /^const$/ })), codeFont);
+  assert.deepEqual(await font(renderedIndented), codeFont);
   const markdownFont = { fontSize: '13px', lineHeight: '20px' };
   assert.deepEqual(await font(codeContent(shownPanel(page))), markdownFont);
   assert.deepEqual(await font(md(page, 'cm-md-code')), markdownFont);
+
+  await fenced.click();
+  const fence = lines.filter({ hasText: '```ts' });
+  await fence.waitFor();
+  assert.deepEqual(await font(fenced), codeFont);
+  assert.deepEqual(await font(fence), codeFont);
+
+  await indented.click();
+  await renderedIndented.waitFor({ state: 'detached' });
+  assert.deepEqual(await font(indented), codeFont);
+  const tail = lines.filter({ hasText: 'tail' });
+  await tail.click();
+  assert.deepEqual(await font(renderedIndented), codeFont);
+
+  const nestedBlank = lines.nth(source.indexOf('  '));
+  assert.deepEqual(await font(nestedBlank.and(blocks)), codeFont);
+  await nestedBlank.click();
+  await lines.filter({ hasText: '~~~js' }).waitFor();
+  assert.deepEqual(await font(nestedBlank), codeFont);
+  assert.deepEqual(await font(tail), markdownFont);
+
+  await lines.filter({ hasText: 'const unfinished = 1;' }).click();
+  await page.keyboard.press('A');
+  await page.keyboard.press('Enter');
+  const newLine = lines.last().and(md(page, 'cm-activeLine'));
+  await newLine.waitFor();
+  assert.equal(await newLine.textContent(), '');
+  await until(async () => {
+    const { fontSize, lineHeight } = await font(newLine);
+    return fontSize === codeFont.fontSize && lineHeight === codeFont.lineHeight;
+  }, { timeout: 5000 });
+  assert.equal(await lines.filter({ hasText: '~~~ts' }).count(), 1);
+  await page.keyboard.type('const next = 2;');
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await font(lines.filter({ hasText: 'const next = 2;' })), codeFont);
   assert.deepEqual(errors, []);
 }));
 

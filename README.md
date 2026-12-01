@@ -36,7 +36,7 @@ tabs: [
 config: { fontSizes: { markdown: 13, json: 11 } },
 ```
 
-数字写法让 Markdown 代码块跟随正文。用对象可以分别设置正文的 `size` 和实时预览代码块的 `codeSize`。
+数字写法让 Markdown 代码块跟随正文。用对象可以分别设置正文的 `size` 和代码块的 `codeSize`。实时预览中，代码块在渲染和块内编辑时都使用 `codeSize`。
 
 ```ts
 config: { fontSizes: { markdown: { size: 13, codeSize: 12 } } },
