@@ -101,6 +101,37 @@ test('Enter continues Markdown lists in the preview and the source view', { time
   assert.deepEqual(errors, []);
 }));
 
+test('o and O continue Markdown lists, including the first line', { timeout: 120000 }, () => withWindow('wangcai-editor-list-open', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'open.md');
+  await showWritten(page, file, '# Tasks\n\n- first item\n1. ordered\n- [x] completed task\n', 'first item');
+  await md(page, 'cm-md-bullet').waitFor();
+  const lines = lineBoxes(shownPanel(page));
+  // o opens a continued item below (ordered counts up); O opens one above with the source's marker.
+  for (const [line, key, text, next] of [
+    ['first item', 'o', 'below', '- below\n'],
+    ['first item', 'O', 'above', '- above\n- first item'],
+    ['ordered', 'o', 'next', '2. next\n'],
+    ['completed task', 'o', 'new task', '- [ ] new task\n'],
+  ]) {
+    await lines.filter({ hasText: line }).click();
+    await page.keyboard.press(key);
+    await page.keyboard.type(text);
+    await page.keyboard.press('Escape');
+    await until(() => readFileSync(file, 'utf8').includes(next));
+  }
+  // O on the very first line opens before the document start and still continues the marker.
+  const first = join(home, 'first.md');
+  await showWritten(page, first, '- head\n- tail\n', 'head');
+  await md(page, 'cm-md-bullet').waitFor();
+  await lineBoxes(shownPanel(page)).filter({ hasText: 'head' }).first().click();
+  await page.keyboard.press('0');
+  await page.keyboard.press('O');
+  await page.keyboard.type('top');
+  await page.keyboard.press('Escape');
+  await until(() => readFileSync(first, 'utf8').startsWith('- top\n- head\n'));
+  assert.deepEqual(errors, []);
+}));
+
 test('a bold run closed against a CJK letter still renders, its stars hidden', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-cjk-bold', lists, async ({ home, page, errors }) => {
   const file = join(home, 'cjk.md');
   const line = '**1885 年《伦敦之后》**第一次系统写;**1912 年《猩红瘟疫》**把镜头移开。';

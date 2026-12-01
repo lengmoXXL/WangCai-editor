@@ -1,10 +1,12 @@
 import { indentService, syntaxTree } from '@codemirror/language';
-import { Compartment, RangeSet, RangeValue, StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
+import { Compartment, EditorState, RangeSet, RangeValue, StateField, Transaction, type Extension, type Line, type Range } from '@codemirror/state';
 import { EditorView, ViewPlugin, keymap } from '@codemirror/view';
 import { NodeProp, type SyntaxNode, type Tree } from '@lezer/common';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
+import { CodeMirror, type CodeMirrorV } from '@replit/codemirror-vim';
 import { languageForPath, type SyntaxLanguage, type SyntaxLanguages } from '../shared';
 import { syntaxLanguage } from './syntax';
+import { viewOf } from './view';
 
 let languages: SyntaxLanguages;
 const listeners = new Set<() => void>();
@@ -58,6 +60,21 @@ function canInsertMarkup(state: EditorState, position: number) {
   return !!region && (!region.value || region.from > position);
 }
 
+// The prefix a continuing list/quote line carries; undefined when the line opens no block.
+function continuation(line: Line, increment: boolean) {
+  const prefix = /^[ \t]*(?:>[ \t]*)*/.exec(line.text)![0];
+  const marker = /^(?:(\d{1,9})([.)])|([-+*]))([ \t]+)(?:\[[ xX]\]([ \t]+))?/.exec(line.text.slice(prefix.length));
+  if (!marker && !prefix.includes('>')) return undefined;
+  const content = prefix.length + (marker?.[0].length ?? 0);
+  let next = prefix;
+  if (marker) {
+    const [, number, delimiter, bullet, gap, taskGap] = marker;
+    next += (number ? `${Number(number) + (increment ? 1 : 0)}${delimiter}` : bullet) + gap;
+    if (taskGap) next += `[ ]${taskGap}`;
+  }
+  return { prefix, marker, content, next };
+}
+
 const markdownKeys = keymap.of([{
   key: 'Enter',
   run(view) {
@@ -65,26 +82,65 @@ const markdownKeys = keymap.of([{
     const caret = state.selection.main;
     if (state.readOnly || !caret.empty || !canInsertMarkup(state, caret.head)) return false;
     const line = state.doc.lineAt(caret.head);
-    const prefix = /^[ \t]*(?:>[ \t]*)*/.exec(line.text)![0];
-    const marker = /^(?:(\d{1,9})([.)])|([-+*]))([ \t]+)(?:\[[ xX]\]([ \t]+))?/.exec(line.text.slice(prefix.length));
-    if (!marker && !prefix.includes('>')) return false;
-    const content = prefix.length + (marker?.[0].length ?? 0);
-    if (caret.head < line.from + content) return false;
-    if (!line.text.slice(content).trim()) {
-      const from = line.from + (marker ? prefix.length : prefix.lastIndexOf('>'));
+    const cont = continuation(line, true);
+    if (!cont || caret.head < line.from + cont.content) return false;
+    if (!line.text.slice(cont.content).trim()) {
+      const from = line.from + (cont.marker ? cont.prefix.length : cont.prefix.lastIndexOf('>'));
       view.dispatch({ changes: { from, to: line.to }, selection: { anchor: from }, scrollIntoView: true, userEvent: 'input' });
       return true;
     }
-    let next = prefix;
-    if (marker) {
-      const [, number, delimiter, bullet, gap, taskGap] = marker;
-      next += (number ? `${Number(number) + 1}${delimiter}` : bullet) + gap;
-      if (taskGap) next += `[ ]${taskGap}`;
-    }
-    view.dispatch({ ...state.replaceSelection(`\n${next}`), scrollIntoView: true, userEvent: 'input' });
+    view.dispatch({ ...state.replaceSelection(`\n${cont.next}`), scrollIntoView: true, userEvent: 'input' });
     return true;
   },
 }]);
+
+const markdownViews = new WeakSet<EditorView>();
+const markdownView = ViewPlugin.define(view => {
+  markdownViews.add(view);
+  return { destroy: () => { markdownViews.delete(view); } };
+});
+
+// Vim opens a line with o/O through this command; continue a Markdown list/quote marker there as Enter does.
+const nativeNewline = CodeMirror.commands.newlineAndIndent;
+CodeMirror.commands.newlineAndIndent = (cm) => {
+  const view = viewOf(cm);
+  const vim = (cm as CodeMirrorV).state.vim;
+  const open = vim?.lastEditActionCommand;
+  if (view && markdownViews.has(view) && vim?.insertMode && open?.action === 'newLineAndEnterInsertMode') {
+    const after = open.actionArgs?.after ?? true;
+    const cursor = cm.getCursor();
+    const source = view.state.doc.line((after ? cursor.line : cursor.line + 1) + 1);
+    const cont = canInsertMarkup(view.state, source.from) && continuation(source, after);
+    if (cont) {
+      cm.replaceRange(`\n${cont.next}`, cursor);
+      cm.setCursor(cursor.line + 1, cont.next.length);
+      return;
+    }
+  }
+  nativeNewline(cm);
+};
+
+// O on the first line opens before the document start, where Vim inserts a bare newline at 0 itself and
+// then sets the caret to 0, bypassing the command above. Prepend the source line's marker to that newline;
+// the caret redirect rides on the selection-only dispatch Vim makes immediately afterwards.
+let firstLineMarker = 0;
+const openFirstLine = EditorState.transactionFilter.of(tr => {
+  if (firstLineMarker) {
+    const len = firstLineMarker;
+    firstLineMarker = 0;
+    return !tr.docChanged && tr.selection?.main.empty && tr.selection.main.head === 0 ? { selection: { anchor: len } } : tr;
+  }
+  const event = tr.annotation(Transaction.userEvent);
+  if (!tr.docChanged || (event !== 'input.type.compose' && event !== 'input.type.compose.start')) return tr;
+  let single = false, count = 0;
+  tr.changes.iterChanges((from, to, _fromB, _toB, insert) => { count++; single = from === 0 && to === 0 && insert.toString() === '\n'; });
+  if (count !== 1 || !single) return tr;
+  const source = tr.startState.doc.line(1);
+  const cont = canInsertMarkup(tr.startState, source.from) && continuation(source, false);
+  if (!cont) return tr;
+  firstLineMarker = cont.next.length;
+  return { changes: { from: 0, insert: `${cont.next}\n` }, selection: { anchor: cont.next.length }, userEvent: event, scrollIntoView: tr.scrollIntoView };
+});
 
 function editingFor(id: string, { comment, indentAfter }: SyntaxLanguage) {
   const opensBlock = indentAfter && new RegExp(indentAfter, 'i');
@@ -110,7 +166,7 @@ function editingFor(id: string, { comment, indentAfter }: SyntaxLanguage) {
     view.dispatch({ changes: { from, insert: `>${closing}` }, selection: { anchor: from + 1 }, userEvent: 'input.type' });
     return true;
   }));
-  if (id === 'markdown') extra.push(embeddedRegions, markdownKeys);
+  if (id === 'markdown') extra.push(embeddedRegions, markdownKeys, markdownView, openFirstLine);
   return extra;
 }
 
