@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { Compartment, EditorState } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { MergeView, getChunks, getOriginalDoc, goToNextChunk, goToPreviousChunk, originalDocChangeEffect, unifiedMergeView } from '@codemirror/merge';
 import { Vim, getCM, type CodeMirrorV } from '@replit/codemirror-vim';
@@ -126,25 +126,43 @@ function DiffSurface({ context, diff, uri, reading, wrap, jumps, blocks, openFil
       destroy = () => view.destroy();
     }
     active = views[views.length - 1];
-    // The merge spacers make CodeMirror's coordinate-based vertical motion leap into the rendered viewport when the
-    // caret is scrolled off screen. Land such a move on its document line instead; vim's own moveByLines still applies
-    // the goal column and the count, so only the leap is removed.
     for (const view of views) {
       const cm = getCM(view);
       if (!cm) continue;
+      // Vim uses the editor's own scroller by default, but split panes scroll together in the merge container.
+      if (!unified) {
+        const getScrollInfo = cm.getScrollInfo.bind(cm);
+        cm.getScrollInfo = () => ({
+          ...getScrollInfo(),
+          top: scroller.scrollTop,
+          height: scroller.scrollHeight,
+          clientHeight: scroller.clientHeight,
+        });
+        const scrollTo = cm.scrollTo.bind(cm);
+        cm.scrollTo = (x, y) => {
+          scrollTo(x, null);
+          if (y != null) scroller.scrollTop = y;
+        };
+      }
       const findPosV = cm.findPosV.bind(cm);
       cm.findPosV = (start, amount, unit, goalColumn) => {
+        if (unit === 'page' && !unified) {
+          // Each split editor is as tall as its document. Measure a page against the shared viewport.
+          let range = EditorSelection.cursor(cm.indexFromPos(start), 1, undefined, goalColumn);
+          for (let pages = Math.round(Math.abs(amount)); pages > 0; pages -= 1) {
+            range = view.moveVertically(range, amount > 0, scroller.clientHeight);
+          }
+          return cm.posFromIndex(range.head);
+        }
         const pos = findPosV(start, amount, unit, goalColumn);
         if (unit !== 'line') return pos;
         const line = Math.max(0, Math.min(view.state.doc.lines - 1, start.line + amount));
         if (pos.line === line) return pos;
-        const at = view.state.doc.line(start.line + 1);
-        const head = at.from + Math.min(start.ch, at.length);
+        const head = cm.indexFromPos(start);
         const { from, to } = view.viewport;
+        // Merge spacers can send an offscreen caret straight into the rendered viewport during a line motion.
         if (head >= from && head <= to) return pos;
-        pos.line = line;
-        pos.ch = Math.min(start.ch, view.state.doc.line(line + 1).length);
-        return pos;
+        return Object.assign(pos, cm.clipPos({ line, ch: start.ch }));
       };
     }
     const rewrap = (on: boolean) => {

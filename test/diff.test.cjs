@@ -330,6 +330,63 @@ test('leaving a comparison with gf and returning with C-o seats the caret where 
   assert.deepEqual(errors, []);
 }));
 
+test('vim positions and scrolls the caret in both diff layouts as in a regular file', { timeout: 180000 }, () => withWindow('wangcai-editor-diff-scroll-keys', lists, async ({ home, page, errors }) => {
+  const lines = Array.from({ length: 400 }, (_, at) => `line ${at + 1}`);
+  const worktree = [...lines];
+  worktree.splice(90, 0, 'inserted line', 'another inserted line');
+  const file = repoWithChange(home, lines.join('\n'), worktree.join('\n'));
+  const target = 'line 180';
+
+  const checkScrollKeys = async (editor, scroll, contents) => {
+    await page.locator(`${editor} .cm-content`).focus();
+    const scroller = page.locator(scroll);
+    const position = () => scroller.evaluate((el, selector) => {
+      const active = el.ownerDocument.querySelector(`${selector} .cm-activeLine`);
+      if (!active) return {};
+      const box = active.getBoundingClientRect();
+      const y = box.top + box.height / 2 - el.getBoundingClientRect().top;
+      return { line: active.textContent, lineHeight: box.height, y, height: el.clientHeight, top: el.scrollTop };
+    }, editor);
+
+    const row = contents.indexOf(target);
+    await page.keyboard.type(`${row + 1}G`);
+    await until(async () => (await position()).line === target);
+    await scroller.evaluate(el => { el.scrollTop += 2 * el.clientHeight; });
+    await until(async () => (await position()).y < 0);
+    await page.keyboard.type('zz');
+    await until(async () => {
+      const { line, lineHeight, y, height } = await position();
+      return line === target && Math.abs(y - height / 2) < lineHeight;
+    }, { timeout: 5000 });
+
+    const centered = await position();
+    await page.keyboard.press('Control+e');
+    await until(async () => (await position()).top > centered.top, { timeout: 5000 });
+    assert.equal((await position()).line, target);
+
+    await page.keyboard.press('Control+b');
+    await until(async () => {
+      const { line } = await position();
+      const moved = (row - contents.indexOf(line)) * centered.lineHeight;
+      return Math.abs(moved - centered.height) < centered.height * 0.2;
+    }, { timeout: 5000 });
+  };
+
+  await openEditorWorkspace(page);
+  await clickFile(page, { type: 'file', machine, path: file });
+  await checkScrollKeys('.editor-code', '.editor-code .cm-scroller', worktree);
+
+  await clickFile(page, { type: 'file', machine, path: `git://${file}@:index~:worktree` });
+  await forceReading(page, '双栏');
+  const splitScroller = `${diffHost} .cm-mergeView`;
+  await checkScrollKeys(sideB, splitScroller, worktree);
+  await checkScrollKeys(`${diffHost} .cm-merge-a`, splitScroller, lines);
+
+  await forceReading(page, '单栏');
+  await checkScrollKeys(`${diffHost} > .cm-editor`, `${diffHost} .cm-scroller`, worktree);
+  assert.deepEqual(errors, []);
+}));
+
 test('a vertical move with the caret scrolled off screen steps one line rather than leaping into view', { timeout: 180000 }, () => withWindow('wangcai-editor-diff-offscreen', lists, async ({ home, page, errors }) => {
   const lines = Array.from({ length: 300 }, (_, at) => `const line${at} = ${at};`);
   lines[150] = 'const CHANGED_OLD = 1;';
