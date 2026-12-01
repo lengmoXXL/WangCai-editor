@@ -1,0 +1,224 @@
+{
+  "typescript": {
+    "names": ["ts", "mts", "cts", "typescript"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-typescript@0.23.2/tree-sitter-typescript.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-javascript@0.25.0/queries/highlights.scm", "https://cdn.jsdelivr.net/npm/tree-sitter-typescript@0.23.2/queries/highlights.scm"],
+    "comment": "//"
+  },
+  "typescriptreact": {
+    "names": ["tsx"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-typescript@0.23.2/tree-sitter-tsx.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-javascript@0.25.0/queries/highlights.scm", "https://cdn.jsdelivr.net/npm/tree-sitter-javascript@0.25.0/queries/highlights-jsx.scm", "https://cdn.jsdelivr.net/npm/tree-sitter-typescript@0.23.2/queries/highlights.scm"],
+    "comment": "//"
+  },
+  "javascript": {
+    "names": ["js", "mjs", "cjs", "javascript"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-javascript@0.25.0/tree-sitter-javascript.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-javascript@0.25.0/queries/highlights.scm"],
+    "comment": "//"
+  },
+  "javascriptreact": {
+    "names": ["jsx"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-javascript@0.25.0/tree-sitter-javascript.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-javascript@0.25.0/queries/highlights.scm", "https://cdn.jsdelivr.net/npm/tree-sitter-javascript@0.25.0/queries/highlights-jsx.scm"],
+    "comment": "//"
+  },
+  "json": {
+    "names": ["json"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-json@0.24.8/tree-sitter-json.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-json@0.24.8/queries/highlights.scm"]
+  },
+  "markdown": {
+    "names": ["md", "markdown"],
+    "wasm": "https://github.com/tree-sitter-grammars/tree-sitter-markdown/releases/download/v0.5.3/tree-sitter-markdown.wasm",
+    "queries": ["https://raw.githubusercontent.com/tree-sitter-grammars/tree-sitter-markdown/v0.5.3/tree-sitter-markdown/queries/highlights.scm"],
+    "inline": {
+      "wasm": "https://github.com/tree-sitter-grammars/tree-sitter-markdown/releases/download/v0.5.3/tree-sitter-markdown_inline.wasm",
+      "queries": ["https://raw.githubusercontent.com/tree-sitter-grammars/tree-sitter-markdown/v0.5.3/tree-sitter-markdown-inline/queries/highlights.scm"]
+    },
+    "comment": ["<!--", "-->"]
+  },
+  "html": {
+    "names": ["html", "htm"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-html@0.23.2/tree-sitter-html.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-html@0.23.2/queries/highlights.scm"],
+    "injections": ["https://cdn.jsdelivr.net/npm/tree-sitter-html@0.23.2/queries/injections.scm"],
+    "comment": ["<!--", "-->"],
+    "indentAfter": "<(?!area\\b|base\\b|br\\b|col\\b|embed\\b|hr\\b|img\\b|input\\b|link\\b|meta\\b|param\\b|source\\b|track\\b|wbr\\b)([a-z][\\w:-]*)(?:\\s+(?:[^<>\"']|\"[^\"]*\"|'[^']*')*)?(?<!/)>\\s*$"
+  },
+  "css": {
+    "names": ["css", "less"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-css@0.25.0/tree-sitter-css.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-css@0.25.0/queries/highlights.scm"],
+    "comment": ["/*", "*/"]
+  },
+  "python": {
+    "names": ["py", "python", "python-repl", "pycon"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-python@0.25.0/tree-sitter-python.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-python@0.25.0/queries/highlights.scm"],
+    "comment": "#",
+    "indentAfter": ":\\s*$"
+  },
+  "starlark": {
+    "names": ["starlark", "star", "bzl", "bazel", "build", "workspace"],
+    "wasm": "https://github.com/tree-sitter-grammars/tree-sitter-starlark/releases/download/v1.3.0/tree-sitter-starlark.wasm",
+    "queries": ["https://raw.githubusercontent.com/tree-sitter-grammars/tree-sitter-starlark/v1.3.0/queries/highlights.scm"],
+    "comment": "#"
+  },
+  "rust": {
+    "names": ["rs", "rust"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-rust@0.24.0/tree-sitter-rust.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-rust@0.24.0/queries/highlights.scm"],
+    "comment": "//"
+  },
+  "java": {
+    "names": ["java"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-java@0.23.5/tree-sitter-java.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-java@0.23.5/queries/highlights.scm"],
+    "comment": "//"
+  },
+  "c": {
+    "names": ["c", "h"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-c@0.24.1/tree-sitter-c.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-c@0.24.1/queries/highlights.scm"],
+    "comment": "//"
+  },
+  "cpp": {
+    "names": ["cc", "cpp", "cxx", "hpp", "hh", "c++", "arduino", "ino"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-cpp@0.23.4/tree-sitter-cpp.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-c@0.24.1/queries/highlights.scm", "https://cdn.jsdelivr.net/npm/tree-sitter-cpp@0.23.4/queries/highlights.scm"],
+    "comment": "//"
+  },
+  "go": {
+    "names": ["go", "golang"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-go@0.25.0/tree-sitter-go.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-go@0.25.0/queries/highlights.scm"],
+    "comment": "//"
+  },
+  "yaml": {
+    "names": ["yaml", "yml"],
+    "wasm": "https://cdn.jsdelivr.net/npm/@tree-sitter-grammars/tree-sitter-yaml@0.7.1/tree-sitter-yaml.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/@tree-sitter-grammars/tree-sitter-yaml@0.7.1/queries/highlights.scm"],
+    "comment": "#",
+    "indentAfter": ":\\s*$|^\\s*-\\s+[^:]+:\\s+\\S"
+  },
+  "shell": {
+    "names": ["sh", "bash", "zsh", "shell", "shellsession", "console", ".bashrc", ".zshrc", ".profile"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-bash@0.25.1/tree-sitter-bash.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-bash@0.25.1/queries/highlights.scm"],
+    "comment": "#"
+  },
+  "sql": {
+    "names": ["sql"],
+    "wasm": "https://cdn.jsdelivr.net/npm/@lumis-sh/wasm-sql@0.26.8/tree-sitter-sql.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/@derekstride/tree-sitter-sql@0.3.13/queries/highlights.scm"],
+    "comment": "--"
+  },
+  "xml": {
+    "names": ["xml"],
+    "wasm": "https://cdn.jsdelivr.net/npm/@lumis-sh/wasm-xml@0.26.6/tree-sitter-xml.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/@tree-sitter-grammars/tree-sitter-xml@0.7.0/queries/xml/highlights.scm"],
+    "comment": ["<!--", "-->"]
+  },
+  "csharp": {
+    "names": ["cs", "csharp", "c#"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-c-sharp@0.24.0/tree-sitter-c_sharp.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-c-sharp@0.24.0/queries/highlights.scm"],
+    "comment": "//"
+  },
+  "diff": {
+    "names": ["diff", "patch"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-wasm@2.0.4/out/diff/tree-sitter-diff.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-wasm@2.0.4/out/diff/highlights.scm"]
+  },
+  "graphql": {
+    "names": ["graphql", "gql"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-wasm@2.0.4/out/graphql/tree-sitter-graphql.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-wasm@2.0.4/out/graphql/highlights.scm"],
+    "comment": "#"
+  },
+  "ini": {
+    "names": ["ini"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-wasm@2.0.4/out/ini/tree-sitter-ini.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-wasm@2.0.4/out/ini/highlights.scm"],
+    "comment": ";"
+  },
+  "kotlin": {
+    "names": ["kotlin", "kt", "kts"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-wasm@2.0.4/out/kotlin/tree-sitter-kotlin.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-wasm@2.0.4/out/kotlin/highlights.scm"],
+    "comment": "//"
+  },
+  "lua": {
+    "names": ["lua"],
+    "wasm": "https://cdn.jsdelivr.net/npm/@tree-sitter-grammars/tree-sitter-lua@0.4.1/tree-sitter-lua.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/@tree-sitter-grammars/tree-sitter-lua@0.4.1/queries/highlights.scm"],
+    "comment": "--"
+  },
+  "make": {
+    "names": ["make", "makefile", "gnumakefile", "mk"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-make@1.1.1/tree-sitter-make.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-make@1.1.1/queries/highlights.scm"],
+    "comment": "#"
+  },
+  "objectivec": {
+    "names": ["objectivec", "objc", "obj-c", "mm", "m"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-objc@3.0.2/tree-sitter-objc.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-objc@3.0.2/queries/highlights.scm"],
+    "comment": "//"
+  },
+  "perl": {
+    "names": ["perl", "pl", "pm"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-wasm@2.0.4/out/perl/tree-sitter-perl.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-wasm@2.0.4/out/perl/highlights.scm"],
+    "comment": "#"
+  },
+  "php": {
+    "names": ["php", "php-template"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-php@0.24.2/tree-sitter-php_only.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-php@0.24.2/queries/highlights.scm"],
+    "comment": "//"
+  },
+  "r": {
+    "names": ["r"],
+    "wasm": "https://cdn.jsdelivr.net/npm/@eagleoutice/tree-sitter-r@1.1.2/tree-sitter-r.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/@eagleoutice/tree-sitter-r@1.1.2/queries/highlights.scm"],
+    "comment": "#"
+  },
+  "ruby": {
+    "names": ["ruby", "rb", "gemspec", "rakefile", "gemfile"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-ruby@0.23.1/tree-sitter-ruby.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-ruby@0.23.1/queries/highlights.scm"],
+    "comment": "#"
+  },
+  "scss": {
+    "names": ["scss"],
+    "wasm": "https://cdn.jsdelivr.net/npm/@lumis-sh/wasm-scss@0.26.4/tree-sitter-scss.wasm",
+    "queries": ["https://raw.githubusercontent.com/helix-editor/helix/25.07.1/runtime/queries/scss/highlights.scm"],
+    "comment": "//"
+  },
+  "swift": {
+    "names": ["swift"],
+    "wasm": "https://cdn.jsdelivr.net/npm/tree-sitter-wasm@2.0.4/out/swift/tree-sitter-swift.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-wasm@2.0.4/out/swift/highlights.scm"],
+    "comment": "//"
+  },
+  "toml": {
+    "names": ["toml"],
+    "wasm": "https://cdn.jsdelivr.net/npm/@tree-sitter-grammars/tree-sitter-toml@0.7.0/tree-sitter-toml.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/@tree-sitter-grammars/tree-sitter-toml@0.7.0/queries/highlights.scm"],
+    "comment": "#"
+  },
+  "vbnet": {
+    "names": ["vbnet", "vb"],
+    "wasm": "https://github.com/alfpricot/tree-sitter-vbnet/releases/download/v1.0.0/tree-sitter-vbnet.wasm",
+    "queries": ["https://cdn.jsdelivr.net/npm/tree-sitter-vbnet@1.0.0/queries/highlights.scm"],
+    "comment": "'"
+  },
+  "wat": {
+    "names": ["wat", "wasm"],
+    "wasm": "https://cdn.jsdelivr.net/npm/@lumis-sh/wasm-wat@0.26.3/tree-sitter-wat.wasm",
+    "queries": ["https://raw.githubusercontent.com/helix-editor/helix/25.07.1/runtime/queries/wat/highlights.scm"],
+    "comment": ";;"
+  }
+}

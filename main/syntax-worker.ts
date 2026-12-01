@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -67,17 +68,28 @@ const port = parentPort!;
 const file = join(directory, 'tree-sitter.json');
 const cache = join(directory, 'tree-sitter-cache.json');
 const configured = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
-const { starlark, ...previousDefaults } = defaults;
-// Upgrade the previous generated table while preserving user edits.
-const upgrading = configured === JSON.stringify(previousDefaults, null, 2) + '\n';
+// Fingerprints of the generated tables before Starlark and before the language expansion.
+const previousDefaultHashes = new Set([
+  '757adf78be33d435e0cef1668ad1e6828aa788811f5a9cdabcf1d0bc23dd3945',
+  '11b427234de08138efc9d65dd09a97205640a9202ca88c05006a7d9b9ebf4d14',
+]);
+const isPreviousDefault = (table: unknown) => previousDefaultHashes.has(createHash('sha256').update(JSON.stringify(table)).digest('hex'));
+let useDefaults = configured === undefined;
+if (configured !== undefined) {
+  try { useDefaults = isPreviousDefault(JSON.parse(configured)); } catch { /* The registry reports invalid user configuration. */ }
+}
 let active: { languages: SyntaxLanguages; assets: Record<string, string> } = existsSync(cache)
   ? JSON.parse(readFileSync(cache, 'utf8')) : { languages: defaults, assets: {} };
-if (upgrading && JSON.stringify(active.languages) === JSON.stringify(previousDefaults)) {
+const saveCache = (snapshot: typeof active) => {
+  const temporary = `${cache}.tmp`;
+  writeFileSync(temporary, JSON.stringify(snapshot));
+  renameSync(temporary, cache);
+};
+if (useDefaults && isPreviousDefault(active.languages)) {
   active.languages = defaults;
-  writeFileSync(`${cache}.tmp`, JSON.stringify(active));
-  renameSync(`${cache}.tmp`, cache);
+  saveCache(active);
 }
-if (configured === undefined || upgrading) writeFileSync(file, JSON.stringify(defaults, null, 2) + '\n');
+if (useDefaults) writeFileSync(file, JSON.stringify(defaults, null, 2) + '\n');
 const grammars = new Map<string, Promise<GrammarSet>>();
 const preparing = new Map<string, Promise<void>>();
 const embeddedFailures = new Map<string, string>();
@@ -134,8 +146,7 @@ function prepareRule(id: string, languages: SyntaxLanguages) {
       languages: Object.fromEntries(ordered.map(key => [key, rules[key]])),
       assets: Object.fromEntries(Object.entries({ ...active.assets, ...assets }).filter(([source]) => used.has(source))),
     };
-    writeFileSync(`${cache}.tmp`, JSON.stringify(next));
-    renameSync(`${cache}.tmp`, cache);
+    saveCache(next);
     active = next;
     grammars.clear();
     if (compiled) grammars.set(id, Promise.resolve(compiled));
@@ -195,11 +206,14 @@ const read = <T>(grammar: Grammar, text: string, readRoot: (root: TreeSitter.Nod
 const codeTree = (grammar: Grammar, text: string, offset = 0, languages?: SyntaxLanguages): Promise<SyntaxToken> =>
   read(grammar, text, (root, captures) => {
     const injections = new Map<number, string>();
-    for (const match of languages ? grammar.injections?.matches(root) ?? [] : []) {
-      const name = match.setProperties?.['injection.language'];
-      if (!name || !languages || !languageNamed(languages, name.toLowerCase())) continue;
-      for (const capture of match.captures) {
-        if (capture.name === 'injection.content') injections.set(capture.node.id, name);
+    if (languages && grammar.injections) {
+      for (const match of grammar.injections.matches(root)) {
+        const name = match.setProperties?.['injection.language']
+          ?? match.captures.find(capture => capture.name === 'injection.language')?.node.text;
+        if (!name || !languageNamed(languages, name.toLowerCase())) continue;
+        for (const capture of match.captures) {
+          if (capture.name === 'injection.content') injections.set(capture.node.id, name);
+        }
       }
     }
     const pending: Promise<void>[] = [];

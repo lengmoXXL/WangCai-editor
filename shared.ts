@@ -37,9 +37,16 @@ export const languageNamed = (languages: SyntaxLanguages, lowercaseName: string)
   .find(([, rule]) => rule.names.includes(lowercaseName))?.[0];
 
 export function languageForPath(languages: SyntaxLanguages, path: string) {
-  const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
-  const extension = name.slice(name.lastIndexOf('.') + 1);
-  return languageNamed(languages, name) ?? languageNamed(languages, extension);
+  const lowercasePath = path.toLowerCase();
+  const basename = lowercasePath.slice(lowercasePath.lastIndexOf('/') + 1);
+  const extension = basename.slice(basename.lastIndexOf('.') + 1);
+  const rules = Object.entries(languages);
+  return rules.find(([, { names }]) => names.some(alias =>
+    alias.includes('/') && (lowercasePath === alias || lowercasePath.endsWith(`/${alias}`))
+  ))?.[0]
+    ?? languageNamed(languages, basename)
+    ?? languageNamed(languages, extension)
+    ?? rules.find(([, { names }]) => names.some(alias => alias.endsWith('.*') && basename.startsWith(alias.slice(0, -1))))?.[0];
 }
 
 // Different hosts can share a machine ID.

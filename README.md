@@ -44,7 +44,13 @@ config: { fontSizes: { markdown: { size: 13, codeSize: 12 } } },
 
 ## 语法高亮
 
-文件和 Markdown 代码围栏共用 `~/.local/share/wangcai/data/editor/tree-sitter.json` 的语言表。Bazel 的 `BUILD`、`WORKSPACE`、`*.bazel` 和 `*.bzl` 默认使用 Starlark 高亮。打开文件时会自动加载所需语法。页头的语言缩写灰色表示未加载，闪动表示正在加载，蓝色表示已加载。悬停可查看完整的 Tree-sitter 语言 ID 和状态。`names` 填不带点的后缀、完整文件名或围栏语言名，`wasm` 填语法文件，`queries` 填高亮查询文件列表。URL 资源按地址缓存。本地资源可写相对于配置文件的路径，每次加载时重新读取。
+文件和 Markdown 代码围栏共用 `~/.local/share/wangcai/data/editor/tree-sitter.json` 的语言表。`languages.json` 列出可离线使用的内置语法及其文件名映射。Bazel 的 `BUILD`、`WORKSPACE`、`*.bazel` 和 `*.bzl` 默认使用 Starlark 高亮。旧版生成的默认语言表会自动更新，自定义语言表由用户维护。
+
+`names` 按相对路径末尾、完整文件名、后缀、文件名前缀的顺序匹配文件。例如 `.ssh/config` 填相对路径末尾，`CMakeLists.txt` 填完整文件名，`jsonc` 填去掉点的后缀，`dockerfile.*` 填文件名前缀。`names` 也接受 Markdown 代码围栏中的语言名。
+
+`wasm` 填语法文件，`queries` 填高亮查询文件列表。URL 资源按地址缓存。本地资源可写相对于配置文件的路径，每次加载时重新读取。
+
+打开文件时会自动加载所需语法。页头的语言缩写灰色表示未加载，闪动表示正在加载，蓝色表示已加载。悬停可查看完整的 Tree-sitter 语言 ID 和状态。
 
 ## 键
 

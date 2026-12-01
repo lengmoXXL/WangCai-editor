@@ -3,10 +3,11 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { createServer } = require('node:http');
-const { join } = require('node:path');
+const { dirname, join } = require('node:path');
 const { once } = require('node:events');
 const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
-const { clickFile, editorView, lineBoxes, lists, machine, shownPanel, showWritten, viewMenu } = require('./editor-ui.cjs');
+const { clickFile, editorView, lineBoxes, lists, machine, openEditorWorkspace, shownPanel, showWritten, viewMenu } = require('./editor-ui.cjs');
+const previousLanguageTable = require('./fixtures/tree-sitter-defaults-before-expansion.json');
 
 test('a configured grammar loads automatically and stays available across launches', { timeout: 120000 }, () => withHome('wangcai-editor-syntax', lists, async ({ home, open }) => {
   const { page, close } = await open();
@@ -166,13 +167,19 @@ test('changing a Markdown filename alias updates the preview in the open editor'
   assert.deepEqual(errors, []);
 }));
 
-test('Bazel files use Starlark highlights after updating the generated language table', { timeout: 120000 }, () => withHome('wangcai-editor-syntax-bazel', lists, async ({ home, open }) => {
+function seedLanguageTable(home, languages) {
   const data = join(home, '.local/share/wangcai/data/editor');
   const config = join(data, 'tree-sitter.json');
-  const { starlark, ...previousDefaults } = require('../languages.json');
+  const cache = join(data, 'tree-sitter-cache.json');
   mkdirSync(data, { recursive: true });
-  writeFileSync(config, JSON.stringify(previousDefaults, null, 2) + '\n');
-  writeFileSync(join(data, 'tree-sitter-cache.json'), JSON.stringify({ languages: previousDefaults, assets: {} }));
+  writeFileSync(config, JSON.stringify(languages, null, 2) + '\n');
+  writeFileSync(cache, JSON.stringify({ languages, assets: {} }));
+  return { config, cache };
+}
+
+test('Bazel files use Starlark highlights after updating the generated language table', { timeout: 120000 }, () => withHome('wangcai-editor-syntax-bazel', lists, async ({ home, open }) => {
+  const { starlark, ...previousDefaults } = previousLanguageTable;
+  const { config, cache } = seedLanguageTable(home, previousDefaults);
   const { page, close } = await open();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -214,7 +221,7 @@ test('Bazel files use Starlark highlights after updating the generated language 
   languages.starlark.names.push('testfile');
   writeFileSync(config, JSON.stringify(languages));
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await until(() => JSON.parse(readFileSync(join(data, 'tree-sitter-cache.json'), 'utf8')).languages.starlark.names.includes('testfile'));
+  await until(() => JSON.parse(readFileSync(cache, 'utf8')).languages.starlark.names.includes('testfile'));
   await highlighted('"demo-label"').waitFor();
   assert.deepEqual(errors, []);
   await close();
@@ -222,4 +229,32 @@ test('Bazel files use Starlark highlights after updating the generated language 
   await viewMenu(restored.page).getByRole('button', { name: editorView, exact: true, includeHidden: true }).waitFor({ state: 'attached' });
   await clickFile(restored.page, { type: 'file', machine, path: join(home, 'BUILD') });
   await shownPanel(restored.page).locator('.cm-content span').filter({ hasText: '"demo-build"' }).first().waitFor();
+}));
+
+test('the expanded language table highlights named files, config paths, and embedded code after an upgrade', { timeout: 120000 }, () => withHome('wangcai-editor-syntax-expanded', lists, async ({ home, open }) => {
+  const { config, cache } = seedLanguageTable(home, previousLanguageTable);
+  const { page } = await open();
+  await openEditorWorkspace(page);
+  const panel = shownPanel(page);
+  for (const [name, language, source, token] of [
+    ['Dockerfile.dev', 'dockerfile', 'FROM alpine:3.20\n', 'FROM'],
+    ['Containerfile.prod', 'dockerfile', 'FROM alpine:3.19\nLABEL kind=demo\n', 'LABEL'],
+    ['CMakeLists.txt', 'cmake', 'project("demo-target")\n', '"demo-target"'],
+    ['.git/config', 'git_config', '[core]\n  editor = vim\n', 'vim'],
+    ['.env.local', 'dotenv', 'APP_PORT=8432\n', '8432'],
+    ['.vscode/settings.json', 'json5', '{\n  // Comment\n  "editor.fontSize": 14,\n}\n', '14'],
+    ['main.tf', 'hcl', 'resource "demo" "example" {}\n', 'resource'],
+    ['App.vue', 'vue', '<template><p>Demo</p></template>\n<script lang="ts">const version: number = 417;</script>\n', '417'],
+    ['Dockerfile.md', 'markdown', '# Docker\n\n```dockerfile\nFROM alpine:3.20\n```\n', 'FROM'],
+  ]) {
+    const path = join(home, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, source);
+    await clickFile(page, { type: 'file', machine, path });
+    await panel.locator('.editor-syntax-detail').filter({ hasText: `${language} · Tree-sitter 已加载` }).waitFor({ state: 'attached' });
+    await panel.locator('.cm-content span').filter({ hasText: token }).first().waitFor();
+  }
+  const defaults = require('../languages.json');
+  assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')), defaults);
+  assert.deepEqual(JSON.parse(readFileSync(cache, 'utf8')).languages, defaults);
 }));

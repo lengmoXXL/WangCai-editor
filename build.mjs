@@ -11,7 +11,11 @@ const source = import.meta.dirname;
 // Built-in languages are available on the first launch, including offline.
 const grammarCache = join(source, '.tree-sitter-build');
 await mkdir(grammarCache, { recursive: true });
-const urls = new Set(Object.values(languages).flatMap(syntaxSources));
+const rules = Object.values(languages);
+const urls = new Set(rules.flatMap(syntaxSources));
+const highlightQueries = new Set(rules.flatMap(({ queries, inline }) => [...(queries ?? []), ...(inline?.queries ?? [])]));
+// web-tree-sitter compiles pattern properties. Neovim queries can also attach properties to captures.
+const captureProperties = /\(#set!\s+@[\w.-]+\s+[\w.-]+\s+(?:@[\w.-]+|"(?:[^"\\]|\\.)*")\)/g;
 const syntaxAssets = Object.fromEntries(await Promise.all([...urls].map(async (url) => {
   const path = join(grammarCache, createHash('sha256').update(url).digest('hex'));
   let bytes;
@@ -22,7 +26,8 @@ const syntaxAssets = Object.fromEntries(await Promise.all([...urls].map(async (u
     bytes = Buffer.from(await response.arrayBuffer());
     await writeFile(path, bytes);
   }
-  return [url, gzipSync(bytes).toString('base64')];
+  const asset = highlightQueries.has(url) ? bytes.toString('utf8').replace(captureProperties, '') : bytes;
+  return [url, gzipSync(asset).toString('base64')];
 })));
 
 /** @type {import('esbuild').BuildOptions} */
