@@ -1,4 +1,4 @@
-import { history as undoHistory, indentMore } from '@codemirror/commands';
+import { history as undoHistory, indentMore, insertNewlineAndIndent } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
 import { Annotation, Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
@@ -55,7 +55,17 @@ const tab = Prec.high(keymap.of([{
     return true;
   },
 }]));
-const chrome = [tab, pasteOverSelection, ...viewChrome, undoHistory(),
+// Enter while inserting opens the line with the same indent `o` uses. Low precedence lets a mode's own Enter
+// (Markdown list continuation) answer first; outside insert mode the key stays with vim.
+const enter = Prec.low(keymap.of([{
+  key: 'Enter',
+  run: (view) => {
+    const cm = getCM(view) as CodeMirrorV | undefined;
+    if (cm && cm.state.vim.mode !== 'insert') return false;
+    return insertNewlineAndIndent(view);
+  },
+}]));
+const chrome = [tab, enter, pasteOverSelection, ...viewChrome, undoHistory(),
   EditorState.tabSize.of(2), indentUnit.of('  ')];
 let services: LanguageServices | undefined;
 const histories = new Map<string, History>();
