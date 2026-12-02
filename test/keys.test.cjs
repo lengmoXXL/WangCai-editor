@@ -1,12 +1,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { join } = require('node:path');
+const { readFileSync } = require('node:fs');
 const { activeLineBox, drawnLines, editorFocused, lineBoxes, lists, selectionMarks, shownPanel, showWritten } = require('./editor-ui.cjs');
 const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
 
 const answerLine = 'export const answer = 42;';
 const answerBody = `${answerLine}\n`;
-// The one file the cases below open, holding that line.
+// The file the cases editing this line open, holding it.
 const openAnswer = (home, page) => showWritten(page, join(home, 'main.ts'), answerBody, answerLine);
 // The press that leaves the field, and the key that moves the cursor once the keys are back: a move that landed in the text
 // instead is how a press that never ended the insert mode shows.
@@ -55,6 +56,32 @@ test('visual mode hides the caret-line highlight that would band across its sele
   await until(async () => (await lineHighlight()) === clear, { timeout: 10000 });
   await page.keyboard.press('Escape');
   await until(async () => (await lineHighlight()) !== clear);
+  assert.deepEqual(errors, []);
+}));
+
+test('visual block selects a column range and edits every line it spans', { timeout: 120000 }, () => withWindow('wangcai-editor-visual-block', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'block.ts');
+  await showWritten(page, file, 'aaaa\nbbbb\ncccc\n', 'aaaa');
+  await until(() => editorFocused(page));
+  await page.keyboard.press('0');
+  await page.keyboard.press('Control+v');
+  await page.keyboard.press('j');
+  await page.keyboard.press('j');
+  await page.keyboard.press('l');
+  // One selection range per spanned line, not a single caret-line range.
+  await until(async () => (await selectionMarks(shownPanel(page)).count()) === 3);
+  await page.keyboard.press('x');
+  await until(() => readFileSync(file, 'utf8') === 'aa\nbb\ncc\n');
+  await page.keyboard.press('u');
+  await until(() => readFileSync(file, 'utf8') === 'aaaa\nbbbb\ncccc\n');
+  await page.keyboard.press('0');
+  await page.keyboard.press('Control+v');
+  await page.keyboard.press('j');
+  await page.keyboard.press('j');
+  await page.keyboard.press('I');
+  await page.keyboard.type('Z');
+  await page.keyboard.press('Escape');
+  await until(() => readFileSync(file, 'utf8') === 'Zaaaa\nZbbbb\nZcccc\n');
   assert.deepEqual(errors, []);
 }));
 

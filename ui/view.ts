@@ -1,4 +1,4 @@
-import type { EditorState, Text } from '@codemirror/state';
+import { EditorState, type Text } from '@codemirror/state';
 import { EditorView, drawSelection, highlightActiveLine, lineNumbers } from '@codemirror/view';
 import { Vim, vim } from '@replit/codemirror-vim';
 import type { HistoryEntry } from '../shared';
@@ -52,8 +52,9 @@ export function restorePosition(view: EditorView, scroller: HTMLElement, { line,
   return () => { observer?.disconnect(); cancelAnimationFrame(frame); };
 }
 
-// Vim suppresses native selection, so both editor and diff views need drawSelection().
-export const viewChrome = [vim(), lineNumbers(), highlightActiveLine(), drawSelection()];
+// Vim suppresses native selection, so both editor and diff views need drawSelection(). Visual block (Ctrl+V)
+// selects one range per line, which CodeMirror keeps only when multiple selections are allowed.
+export const viewChrome = [vim(), lineNumbers(), highlightActiveLine(), drawSelection(), EditorState.allowMultipleSelections.of(true)];
 
 // Vim actions are global. Dispatch each action to the view that received the key.
 export const mapVimAction = (keys: string, name: string, run: (view: EditorView, repeat: number) => void) => {
