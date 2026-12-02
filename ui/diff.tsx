@@ -12,7 +12,7 @@ import { cursorOffset, cursorPosition, mapVimAction, restorePosition, viewChrome
 import { boundedCache, watch } from './files';
 import { changesBetween } from './merge';
 import { fileKey, type Diff, type GitUri, type HistoryEntry } from '../shared';
-import { Navigation, Notice, Overlay, pageOf, useNotice, writing, type Navigate } from './chrome';
+import { Navigation, Overlay, pageOf, writing, type Navigate } from './chrome';
 
 // Split at the last ~ so a base revision such as HEAD~3 keeps its ancestry.
 export function parseGitUri(uri: string): GitUri | undefined {
@@ -252,12 +252,11 @@ export function DiffView({ context, file, uri, navigate, back, forward }: { cont
   const [layout, setLayout] = useState(readLayout);
   const key = fileKey(file);
   const [diff, setDiff] = useState<Diff | undefined>(() => diffCache.get(key));
-  const [error, setError] = useState('');
   const [blocks, setBlocks] = useState(0);
   const [force, setForce] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [failed, setFailed] = useState(false);
   const subscription = useRef<ReturnType<typeof watch>>(undefined);
-  const [notice, report] = useNotice();
   const [menu, setMenu] = useState(false);
   const patch = (change: Partial<DiffLayout>) => {
     const next = { ...readLayout(), ...change };
@@ -267,7 +266,7 @@ export function DiffView({ context, file, uri, navigate, back, forward }: { cont
 
   useEffect(() => {
     let alive = true;
-    setError('');
+    setFailed(false);
     void context.ui.request<Diff>('diff', { machine: file.machine, ...uri, force })
       .then(({ oldText, newText, ...status }) => {
         if (!alive) return;
@@ -276,7 +275,7 @@ export function DiffView({ context, file, uri, navigate, back, forward }: { cont
         setDiff(next);
         subscription.current?.retry();
       })
-      .catch((problem: Error) => { if (alive) setError(problem.message); });
+      .catch((problem: Error) => { if (alive) { setFailed(true); context.notify.error(problem.message); } });
     return () => { alive = false; };
   }, [context, key, force, refresh]);
 
@@ -299,7 +298,7 @@ export function DiffView({ context, file, uri, navigate, back, forward }: { cont
 
   return <section className="editor editor-diff" aria-label="Git 差异">
     <Navigation context={context} file={{ ...file, path: worktreePath }} address={file.path} navigate={navigate} back={back} forward={forward}
-      dirty={false} refresh={() => setRefresh(value => value + 1)} report={report} refreshTitle="重读差异"
+      dirty={false} refresh={() => setRefresh(value => value + 1)} refreshTitle="重读差异"
       menu={<>
         <button className="editor-icon" aria-label="差异设置" title={`差异设置${blocks ? `（${blocks} 处改动）` : ''}`} onClick={() => setMenu(true)}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4"/></svg>
@@ -313,11 +312,10 @@ export function DiffView({ context, file, uri, navigate, back, forward }: { cont
         </Overlay>}
       </>} />
     <div className="editor-main">
-      <Notice text={notice} />
-      {error ? <div className="file-message" role="alert">{error}</div>
-        : diff?.notice ? <div className="file-message">{diff.notice}</div>
+      {failed && diff && <div className="file-message" role="status">差异读取失败，点击刷新重试</div>}
+      {diff?.notice ? <div className="file-message">{diff.notice}</div>
         : diff?.tooLarge ? <div className="file-message">文件过大（{Math.ceil(diff.tooLarge / 1024 / 1024)} MB）<button onClick={() => setForce(true)}>仍然加载</button></div>
-        : !diff ? <div className="file-message">正在读取…</div>
+        : !diff ? <div className="file-message">{failed ? '差异读取失败，点击刷新重试' : '正在读取…'}</div>
         : <DiffSurface context={context} diff={diff} uri={uri} reading={layout.reading} wrap={layout.wrap} jumps={jumps} blocks={setBlocks} openFile={openFile} entry={file} navigate={navigate} />}
     </div>
   </section>;

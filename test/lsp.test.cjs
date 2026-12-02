@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { basename, join } = require('node:path');
-const { alert, backButton, clickFile, closeWorkspace, codeShowing, codeSurface, cursorAt, diagnostics, dismiss, dismissSearch, editorFocused, hoverTips, landedOn, lineBoxes, lists, lspDetail, lspDot, machine, noServerReason, placeFileName, placeList, placeRows, placeText, queryApplied, search, searchInput, searchMarks, searchPanel, searchRowEntries, searchRowNamed, showFile, shownPanel, showWritten, storedHistory, submitSearch, typeInto, workspaceTabs } = require('./editor-ui.cjs');
+const { backButton, clickFile, closeWorkspace, codeShowing, codeSurface, cursorAt, diagnostics, dismiss, dismissSearch, editorFocused, hoverTips, landedOn, lineBoxes, lists, lspDetail, lspDot, machine, notification, noServerReason, placeFileName, placeList, placeRows, placeText, queryApplied, search, searchInput, searchMarks, searchPanel, searchRowEntries, searchRowNamed, showFile, shownPanel, showWritten, storedHistory, submitSearch, typeInto, workspaceTabs } = require('./editor-ui.cjs');
 const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
 const { areaNameAt, flatBody, flatNames, flatServer, languageServers, openRust, openTs, serverFor, treeBody, treeNames, treeServer, messageServer, serverSaid } = require('./lsp-fixtures.cjs');
 
@@ -129,12 +129,12 @@ test('a hover wider than the page wraps inside it instead of covering the panels
   assert.deepEqual(errors, []);
 }));
 
-test('a server message goes over the page as a notice, which leaves by itself', { timeout: 90000 }, () => withWindow('wangcai-editor-message', messageServer, async ({ home, page, errors }) => {
+test('a server message goes over the page as a notification card, which leaves by itself', { timeout: 90000 }, () => withWindow('wangcai-editor-message', messageServer, async ({ home, page, errors }) => {
   const saidLine = 'export const said = 1;';
   const main = join(home, 'main.ts');
   await showWritten(page, main, `${saidLine}\n`, saidLine);
   // The server's own line is said over the page, and not kept in the client's dialog, which waits to be closed.
-  const said = alert(page).filter({ hasText: serverSaid });
+  const said = notification(page, 'info').filter({ hasText: serverSaid });
   await said.waitFor({ timeout: 60000 });
   assert.equal(await page.locator('.cm-lsp-message').count(), 0);
   // Nothing keeps it up: it goes by itself.
@@ -479,7 +479,7 @@ test('a language with no server on this machine says so on its dot, and the page
   await openRust(home, page);
   // The reason a server is not there is read on the dot, and the page raises nothing of its own about it.
   assert.match(await noServerReason(page), new RegExp(missingCommand));
-  assert.equal(await alert(page).count(), 0);
+  assert.equal(await notification(page).count(), 0);
   assert.deepEqual(errors, []);
 }));
 

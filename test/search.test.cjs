@@ -335,6 +335,41 @@ test('receiving the same search scope keeps the current results after the deboun
   assert.equal(await searchRows(page).count(), 0);
 }));
 
+test('a failed search says it failed instead of showing the no-results message', () => withWindow('wangcai-editor-search-fails', lists, async ({ page }) => {
+  await page.setContent('<main></main>');
+  const { outputFiles } = buildSync({ stdin: { resolveDir: join(__dirname, '..'), loader: 'tsx', contents: `
+    import { createRoot } from 'react-dom/client';
+    import { flushSync } from 'react-dom';
+    import { Search } from './ui/search';
+    const root = createRoot(document.querySelector('main'));
+    const machine = { id: 'local' };
+    window.cards = [];
+    window.logs = [];
+    const context = {
+      ui: { async request(method) { throw new Error(method + ' blew up'); } },
+      notify: { error: message => window.cards.push(message) },
+      log: { error: message => window.logs.push(message) },
+    };
+    const noop = () => {};
+    flushSync(() => root.render(<Search context={context}
+      workspace={{ type: 'directory', machine, path: '/work' }}
+      visitedReady peek={noop} navigate={noop} close={noop} />));
+  ` }, bundle: true, write: false, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } });
+  await page.evaluate(outputFiles[0].text);
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  await page.clock.runFor(200);
+  // The file listing failed: an empty list is a failure, not a workspace without matches.
+  await searchPanel(page).getByText('搜索失败', { exact: true }).waitFor();
+  assert.equal(await fileSearchEmpty(page).count(), 0);
+  await searchInput(page).fill('>needle');
+  await page.clock.runFor(400);
+  await searchPanel(page).getByText('搜索失败', { exact: true }).waitFor();
+  assert.equal(await searchPanel(page).getByText('没有匹配的内容', { exact: true }).count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.cards), ['搜索失败', '搜索失败']);
+  assert.deepEqual(await page.evaluate(() => window.logs), ['find-files blew up', 'grep blew up']);
+}));
+
 test('a query matching more rows than the picker shows brings them all to the cap', { timeout: 180000 }, () => withWindow('wangcai-editor-search-cap', lists, async ({ home, page, errors }) => {
   const manyDir = join(home, 'many');
   mkdirSync(manyDir);

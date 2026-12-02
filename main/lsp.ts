@@ -110,7 +110,7 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
           sessions.set(session, running);
           handle.onData(({ stream, data }) => {
             if (stream === 'stdout') context.ui.publish('lsp-data', { ...process, data: Buffer.from(data).toString('base64') });
-            else context.ui.publish('lsp-log', { ...process, text: Buffer.from(data).toString('utf8').trimEnd() });
+            else context.log.file('lsp').info(Buffer.from(data).toString('utf8').trimEnd());
           });
           handle.onExit((code) => {
             if (sessions.get(session) !== running) return;

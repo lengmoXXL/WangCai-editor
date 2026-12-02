@@ -6,7 +6,7 @@ const { createServer } = require('node:http');
 const { dirname, join } = require('node:path');
 const { once } = require('node:events');
 const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
-const { clickFile, editorView, lineBoxes, lists, machine, openEditorWorkspace, shownPanel, showWritten, viewMenu } = require('./editor-ui.cjs');
+const { clickFile, editorView, lineBoxes, lists, machine, notification, openEditorWorkspace, shownPanel, showWritten, viewMenu } = require('./editor-ui.cjs');
 const previousLanguageTable = require('./fixtures/tree-sitter-defaults-before-expansion.json');
 
 test('a configured grammar loads automatically and stays available across launches', { timeout: 120000 }, () => withHome('wangcai-editor-syntax', lists, async ({ home, open }) => {
@@ -55,13 +55,14 @@ test('a configured grammar loads automatically and stays available across launch
     await detail.filter({ hasText: /^custom · Tree-sitter 已加载$/ }).waitFor();
     assert.notEqual(await color(), grey);
     assert.equal(await badge.evaluate(element => getComputedStyle(element).backgroundColor), 'rgba(0, 0, 0, 0)');
-    assert.equal(await panel.getByRole('alert').count(), 0);
+    assert.equal(await notification(page, 'error').count(), 0);
     assert.ok(await editor.evaluate(element => element.isConnected));
 
     writeFileSync(join(data, 'highlights.scm'), '(nonexistent_node) @keyword\n');
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await missing.waitFor();
-    await detail.filter({ hasText: /加载 Tree-sitter 失败[\s\S]*custom/ }).waitFor();
+    await detail.filter({ hasText: /^custom · Tree-sitter 未加载$/ }).waitFor();
+    await notification(page, 'error').filter({ hasText: /加载 Tree-sitter 失败[\s\S]*custom/ }).waitFor();
     assert.equal(await color(), grey);
     assert.equal(await keywords(page).count(), 1);
 
@@ -74,7 +75,7 @@ test('a configured grammar loads automatically and stays available across launch
     const [, missingWasm] = await replacement;
     assert.equal(await keywords(page).count(), 1);
     missingWasm.writeHead(404).end();
-    await detail.filter({ hasText: /加载 Tree-sitter 失败[\s\S]*HTTP 404/ }).waitFor();
+    await notification(page, 'error').filter({ hasText: /加载 Tree-sitter 失败[\s\S]*HTTP 404/ }).waitFor();
     assert.equal(await keywords(page).count(), 1);
     languages.custom.names = original;
     delete languages.replacement;

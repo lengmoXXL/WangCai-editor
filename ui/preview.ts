@@ -671,7 +671,7 @@ const markdownPreviewKeys = keymap.of([
   { key: 'ArrowUp', run: cursorLineUp, shift: selectLineUp },
 ]);
 
-export function markdownPreview(context: UiContext, file: FileClick, navigate: (file: FileClick) => void, report: (message: string) => void) {
+export function markdownPreview(context: UiContext, file: FileClick, navigate: (file: FileClick) => void) {
   const images = new Map<string, Promise<string>>();
   const base = directoryOf(file);
   const loadImage = async (url: string) => {
@@ -712,14 +712,14 @@ export function markdownPreview(context: UiContext, file: FileClick, navigate: (
       const id = ++navigation;
       const current = () => id === navigation && !events.signal.aborted && dom.checkVisibility();
       if (/^https?:\/\//i.test(href)) {
-        void context.host.open(href).catch((problem: Error) => { if (current()) report(problem.message); });
+        void context.host.open(href).catch((problem: Error) => { if (current()) context.notify.error(problem.message); });
         return;
       }
       let path = href.split(/[?#]/)[0];
       try { path = decodeURIComponent(path); } catch {}
       void context.ui.request<FileClick>('resolve', { machine: file.machine, base, path })
         .then(target => { if (current()) navigate(target); })
-        .catch((problem: Error) => { if (current()) report(problem.message); });
+        .catch((problem: Error) => { if (current()) context.notify.error(problem.message); });
     };
     dom.addEventListener('click', follow, capture);
     dom.addEventListener('keydown', event => { if (event.key === 'Enter') follow(event); }, capture);

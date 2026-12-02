@@ -123,6 +123,8 @@ function mergeDiskChanges(base: DiskRevision, local: string, disk: string, exter
 class FileBuffer {
   text?: string;
   error = '';
+  // A failed write keeps the dirty mark; this tells the header to say why it stays.
+  writeFailed = false;
   private raw?: string;
   private bom = '';
   private disk?: DiskRevision;
@@ -235,10 +237,13 @@ class FileBuffer {
       this.disk = saving;
       this.unconfirmed = undefined;
       this.error = '';
+      this.writeFailed = false;
       this.subscription?.retry();
     } catch (error) {
       // The node may have written the bytes before its acknowledgement was lost.
       this.error = (error as Error).message;
+      this.writeFailed = true;
+      this.context.notify.error(`写回失败\n${this.error}\n解决后按 :w 重试`);
     }
     this.changed();
   }
@@ -270,6 +275,7 @@ class FileBuffer {
       const raw = await this.context.ui.request<string | { missing: string }>('read', this.file);
       if (typeof raw !== 'string') {
         this.error = raw.missing;
+        this.context.notify.error(this.error);
         this.changed();
         if (this.dirty) await this.write(true);
         return;
@@ -278,10 +284,12 @@ class FileBuffer {
       content = raw.slice(this.bom.length);
     } catch (error) {
       this.error = (error as Error).message;
+      this.context.notify.error(this.error);
       this.changed();
       return;
     }
     this.error = '';
+    this.writeFailed = false;
     this.subscription?.retry();
     const before = this.disk;
     const next = content.replace(/\r\n?/g, '\n');

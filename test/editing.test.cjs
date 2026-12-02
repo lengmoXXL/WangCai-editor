@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { alert, backButton, codeContent, codeShowing, dirtyMark, drawnLines, lists, refreshButton, selectionMarks, showAfter, showFile, shownPanel, showWritten, typeInto } = require('./editor-ui.cjs');
+const { backButton, clickFile, codeContent, codeShowing, dirtyMark, drawnLines, lists, machine, notification, openEditorWorkspace, refreshButton, selectionMarks, showAfter, showFile, shownPanel, showWritten, typeInto } = require('./editor-ui.cjs');
 const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
 
 // The keys that used to write the file, and which now do nothing: the buffer is written back on its own.
@@ -53,7 +53,7 @@ test(':w and <C-s> no longer write the file', { timeout: 120000 }, () => withWin
   await writeWithEx(page);
   assert.equal(readFileSync(file, 'utf8'), keptBody);
   // :w answers with a note that the file writes itself back, rather than writing.
-  await alert(shownPanel(page)).filter({ hasText: '文件自动写回' }).waitFor();
+  await notification(page, 'info').filter({ hasText: '文件自动写回' }).waitFor();
   // The buffer is written back on its own regardless.
   await until(() => readFileSync(file, 'utf8') === writtenBody);
   assert.deepEqual(errors, []);
@@ -132,7 +132,7 @@ test('a failed refresh retains the editor and a later insertion maps its cursor 
   renameSync(file, file + '.away');
   const refresh = () => refreshButton(panel).evaluate(button => button.click());
   await refresh();
-  await alert(panel).waitFor();
+  await notification(page, 'error').first().waitFor();
   assert.equal(await codeContent(panel).evaluate(el => el === document.activeElement), true);
   writeFileSync(file, 'external\nfirst\nXsecond\nlast\n');
   await refresh();
@@ -141,6 +141,28 @@ test('a failed refresh retains the editor and a later insertion maps its cursor 
   assert.equal(cursor.line, 3);
   await page.keyboard.press('u');
   await until(() => readFileSync(file, 'utf8') === 'external\nfirst\nsecond\nlast\n');
+  assert.deepEqual(errors, []);
+}));
+
+test('a file that cannot be read says so instead of reading forever, and refresh recovers', { timeout: 120000 }, () => withWindow('wangcai-editor-read-fails', lists, async ({ home, page, errors }) => {
+  const directory = join(home, 'shut');
+  mkdirSync(directory);
+  const file = join(directory, 'shut.txt');
+  writeFileSync(file, 'behind the fence\n');
+  await openEditorWorkspace(page);
+  const panel = shownPanel(page);
+  chmodSync(directory, 0o000);
+  try {
+    await clickFile(page, { type: 'file', machine, path: file });
+    // No read is in progress and nothing retries on its own: the page must not keep saying 正在读取….
+    await panel.getByText('读取失败，点击刷新重试', { exact: true }).waitFor();
+    await notification(page, 'error').first().waitFor();
+  } finally {
+    chmodSync(directory, 0o755);
+  }
+  await refreshButton(panel).click();
+  await codeShowing(panel, 'behind the fence').waitFor();
+  await panel.getByText('读取失败，点击刷新重试', { exact: true }).waitFor({ state: 'detached' });
   assert.deepEqual(errors, []);
 }));
 
@@ -198,26 +220,28 @@ test('typing back to what the disk holds asks for no write', { timeout: 120000 }
   assert.deepEqual(errors, []);
 }));
 
-test('a failed write keeps its reason until :w succeeds', { timeout: 120000 }, () => withWindow('wangcai-editor-save-fails', lists, async ({ home, page, errors }) => {
+test('a failed write says why on a card, and :w tries again until it succeeds', { timeout: 120000 }, () => withWindow('wangcai-editor-save-fails', lists, async ({ home, page, errors }) => {
   const directory = join(home, 'fenced');
   mkdirSync(directory);
   const file = join(directory, 'fenced.ts');
   await showWritten(page, file, keptBody, keptLine);
   // A directory the node cannot write into is a write that fails while the text is there to be kept.
   chmodSync(directory, 0o555);
+  const failure = () => notification(page, 'error').filter({ hasText: /写回失败[\s\S]*Permission denied/ });
   try {
     await typeInto(page, noteBody);
-    const failure = alert(shownPanel(page)).filter({ hasText: 'Permission denied' });
-    await failure.waitFor();
-    await writeWithEx(page);
-    await failure.waitFor();
+    await failure().waitFor();
+    // Nothing keeps the card up: it leaves by itself, while the buffer keeps the text and its wait mark.
+    await failure().waitFor({ state: 'detached', timeout: 15000 });
     assert.deepEqual(await drawnLines(page), [noteLine, keptLine, '']);
     assert.equal(await dirtyMark(shownPanel(page)).count(), 1);
+    // The mark itself says the write failed, so the failure outlives the card.
+    assert.equal(await dirtyMark(shownPanel(page)).getAttribute('title'), '写回失败，解决后按 :w 重试');
     assert.equal(readFileSync(file, 'utf8'), keptBody);
-
-    await page.clock.install();
-    await page.clock.runFor(4500);
-    assert.equal(await failure.count(), 1);
+    // :w asks for the write again, and the refusal is said again.
+    await writeWithEx(page);
+    await failure().waitFor();
+    assert.equal(readFileSync(file, 'utf8'), keptBody);
   } finally {
     chmodSync(directory, 0o755);
   }
@@ -225,7 +249,7 @@ test('a failed write keeps its reason until :w succeeds', { timeout: 120000 }, (
   await writeWithEx(page);
   await until(() => readFileSync(file, 'utf8') === writtenBody);
   await dirtyMark(shownPanel(page)).waitFor({ state: 'detached' });
-  await alert(shownPanel(page)).waitFor({ state: 'detached' });
+  await failure().waitFor({ state: 'detached', timeout: 15000 });
   assert.deepEqual(errors, []);
 }));
 

@@ -10,7 +10,6 @@ export type OpenOptions = { machine: FileClick['machine']; path: string; languag
 export type LspProcess = { session: string; generation: number };
 export type LspSession = LspProcess & { server: string; root: string; exit?: { code?: number } };
 export type LspData = LspProcess & { data: string };
-export type LspLog = LspProcess & { text: string };
 export type LspExit = LspProcess & { code?: number };
 
 export type SearchHit = { path: string; line: number; column: number; text: string };

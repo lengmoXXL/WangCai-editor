@@ -15,7 +15,7 @@ export const Glass = ({ className }: { className?: string }) => (
   <svg className={className} viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4" /><path d="m10 10 4 4" /></svg>
 );
 
-export function Address({ context, base, navigate, report, address }: { context: UiContext; base?: FileClick; navigate: (file: FileClick) => void; report: (message: string) => void; address?: string }) {
+export function Address({ context, base, navigate, address }: { context: UiContext; base?: FileClick; navigate: (file: FileClick) => void; address?: string }) {
   const shown = address ?? base?.path ?? '';
   const [path, setPath] = useState(shown);
   const request = useRef(0);
@@ -23,42 +23,24 @@ export function Address({ context, base, navigate, report, address }: { context:
   return <form className="editor-address" onSubmit={(event) => {
     event.preventDefault();
     if (!base || !path) return;
-    report('');
     // A git URI identifies a comparison outside the filesystem namespace.
     if (path.startsWith('git://')) { navigate({ type: 'file', machine: base.machine, path }); return; }
     const id = ++request.current;
     void context.ui.request<FileClick>('resolve', { machine: base.machine, path, base: directoryOf(base) })
       .then((file) => { if (id === request.current) navigate(file); })
-      .catch((problem: Error) => { if (id === request.current) report(problem.message); });
+      .catch((problem: Error) => { if (id === request.current) context.notify.error(problem.message); });
   }}>
     <input className="editor-path" aria-label="路径" title={shown} value={path} spellCheck={false}
       onFocus={(event) => event.currentTarget.select()}
-      onChange={(event) => { request.current++; setPath(event.target.value); report(''); }}
-      onKeyDown={(event) => { if (event.key === 'Escape') { request.current++; setPath(shown); report(''); } }} />
+      onChange={(event) => { request.current++; setPath(event.target.value); }}
+      onKeyDown={(event) => { if (event.key === 'Escape') { request.current++; setPath(shown); } }} />
   </form>;
-}
-
-const noticeFor = 4000;
-
-export function useNotice(): [string, (text: string) => void] {
-  const [notice, report] = useState('');
-  useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => report(''), noticeFor);
-    return () => clearTimeout(timer);
-  }, [notice]);
-  return [notice, report];
-}
-
-export function Notice({ text }: { text: string }) {
-  return text ? <div className="notice" role="alert">{text}</div> : null;
 }
 
 function SyntaxIndicator({ context, path }: { context: UiContext; path: string }) {
   const detailId = useId();
   const [syntax, setSyntax] = useState<SyntaxStatus>();
   const [preparing, setPreparing] = useState(false);
-  const [failure, setFailure] = useState('');
   useEffect(() => {
     let live = true;
     let checking = false;
@@ -69,7 +51,6 @@ function SyntaxIndicator({ context, path }: { context: UiContext; path: string }
         const next = await context.ui.request<SyntaxStatus>('syntax-status', path);
         if (!live) return;
         setSyntax(next);
-        setFailure('');
         if (next.language && !next.installed) {
           setPreparing(true);
           await context.ui.request('syntax-prepare', path);
@@ -77,7 +58,7 @@ function SyntaxIndicator({ context, path }: { context: UiContext; path: string }
           if (live) setSyntax(loaded);
         }
       } catch (error) {
-        if (live) setFailure(error instanceof Error ? error.message : String(error));
+        if (live) context.notify.error(`加载 Tree-sitter 失败\n${error instanceof Error ? error.message : String(error)}`);
       } finally {
         checking = false;
         if (live) setPreparing(false);
@@ -92,8 +73,7 @@ function SyntaxIndicator({ context, path }: { context: UiContext; path: string }
   }, [context, path]);
   if (!syntax?.language) return null;
   const state = preparing ? 'loading' : syntax.installed ? 'ready' : 'pending';
-  const status = preparing ? '正在加载 Tree-sitter…' : syntax.installed ? 'Tree-sitter 已加载'
-    : failure ? `加载 Tree-sitter 失败\n${failure}` : 'Tree-sitter 未加载';
+  const status = preparing ? '正在加载 Tree-sitter…' : syntax.installed ? 'Tree-sitter 已加载' : 'Tree-sitter 未加载';
   return <div className="editor-syntax-wrap">
     <span className="editor-syntax" data-state={state} role="status" aria-label="语法高亮" aria-describedby={detailId} tabIndex={0}>
       {syntax.abbreviation}
@@ -124,8 +104,8 @@ export function Overlay({ className, role, label, at, onClose, children }: {
   </>;
 }
 
-export function Navigation({ context, file, navigate, back, forward, openSearch, dirty, markdown, preview, togglePreview, refresh, report, lsp, menu, refreshTitle, address }: PageProps & {
-  dirty: boolean; markdown?: boolean; preview?: boolean; togglePreview?: () => void; refresh: () => void; report: (text: string) => void;
+export function Navigation({ context, file, navigate, back, forward, openSearch, dirty, dirtyFailed, markdown, preview, togglePreview, refresh, lsp, menu, refreshTitle, address }: PageProps & {
+  dirty: boolean; dirtyFailed?: boolean; markdown?: boolean; preview?: boolean; togglePreview?: () => void; refresh: () => void;
   lsp?: ReactNode; menu?: ReactNode; refreshTitle?: string; address?: string;
 }) {
   const previewButton = useRef<HTMLButtonElement>(null);
@@ -156,8 +136,9 @@ export function Navigation({ context, file, navigate, back, forward, openSearch,
         ? <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12 M2 8h8 M2 12h10" /></svg>
         : <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5.5 4-3.5 4 3.5 4 M10.5 4l3.5 4-3.5 4" /></svg>}
     </button>}
-    <Address context={context} base={file} navigate={navigate} report={report} address={address} />
-    {dirty && <span className="editor-dirty" role="status" aria-label="有未写回的改动" title="有未写回的改动">*</span>}
+    <Address context={context} base={file} navigate={navigate} address={address} />
+    {dirty && <span className={dirtyFailed ? 'editor-dirty failed' : 'editor-dirty'} role="status"
+      aria-label={dirtyFailed ? '写回失败' : '有未写回的改动'} title={dirtyFailed ? '写回失败，解决后按 :w 重试' : '有未写回的改动'}>*</span>}
     <div className="editor-tail">
       {lsp}
       <SyntaxIndicator key={file.path} context={context} path={file.path} />

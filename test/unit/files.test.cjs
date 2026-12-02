@@ -13,7 +13,12 @@ before(async () => {
   ({ EditorState, Transaction, history, undo, fileBuffers, watch } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`));
 });
 
-const buffersWithIO = request => fileBuffers({ ui: {
+// The SDK's reporting endpoints, which a buffer uses to say a read or write failed.
+const reporting = () => {
+  const logger = { info() {}, warn() {}, error() {} };
+  return { log: { ...logger, file: () => logger }, notify: { info() {}, warn() {}, error() {} } };
+};
+const buffersWithIO = request => fileBuffers({ ...reporting(), ui: {
   async request(method, params) { if (method !== 'watch') return request(method, params); },
   subscribe() { return () => {}; },
 } });
@@ -542,7 +547,7 @@ test('a retry reports its latest failure', async () => {
 for (const initial of ['before', null]) test(`a watch installed after reading a ${initial === null ? 'missing' : 'present'} file picks up intervening edits`, async () => {
   const ready = Promise.withResolvers();
   let disk = initial, reads = 0, watches = 0;
-  const open = fileBuffers({ ui: {
+  const open = fileBuffers({ ...reporting(), ui: {
     subscribe() { return () => {}; },
     async request(method, params) {
       if (method === 'watch' && params.active) { watches++; await ready.promise; }
@@ -587,7 +592,7 @@ test('two editors and a diff share one file watch and read once per change', asy
     } }; },
   });
   const file = { type: 'file', machine: { id: 'local' }, path: '/work/note' };
-  const open = fileBuffers({ ui });
+  const open = fileBuffers({ ...reporting(), ui });
   const first = open(file, () => {}), second = open(file, () => {});
   let diffs = 0;
   const diff = watch({ ui }, file.machine, [file.path], () => { diffs++; });
@@ -652,7 +657,7 @@ for (const blocked of ['/homes', '/homes/me/project']) test(`external edits arri
       },
     } }; },
   });
-  const view = fileBuffers({ ui })(file, () => {});
+  const view = fileBuffers({ ...reporting(), ui })(file, () => {});
   try {
     await view.buffer.read();
     await new Promise(setImmediate);

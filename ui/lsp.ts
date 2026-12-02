@@ -2,7 +2,7 @@ import { LSPClient, LSPPlugin, Workspace, hoverTooltips, serverDiagnostics, type
 import { tooltips, type EditorView } from '@codemirror/view';
 import { Facet, type Extension } from '@codemirror/state';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
-import { fileKey, machineKey, type FileClick, type LspData, type LspExit, type LspLog, type LspProcess, type LspSession, type OpenOptions } from '../shared';
+import { fileKey, machineKey, type FileClick, type LspData, type LspExit, type LspProcess, type LspSession, type OpenOptions } from '../shared';
 import { changesBetween } from './merge';
 import { languageOf } from './mode';
 
@@ -28,7 +28,7 @@ const pathOf = (uri: string) => decodeURIComponent(uri.replace(/^file:\/\//, '')
 export type LspPosition = { line: number; character: number };
 type Range = { start: LspPosition; end: LspPosition };
 type State = 'connecting' | 'open' | 'closed';
-export type ServiceStatus = { server: string; root?: string; state: State | 'missing'; error?: string; log?: string };
+export type ServiceStatus = { server: string; root?: string; state: State | 'missing'; error?: string };
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -178,14 +178,12 @@ class Session {
   readonly client: LSPClient;
   state: State = 'connecting';
   error?: string;
-  log?: string;
   upSince?: number;
   retired = false;
-  message?: { text: string; shown: boolean };
   private handlers = new Set<(message: string) => void>();
   private frames = new Frames();
 
-  constructor(private context: UiContext, readonly info: LspSession, private changed: () => void, private logged: (text: string) => void) {
+  constructor(private context: UiContext, readonly info: LspSession, private changed: () => void) {
     const transport: Transport = {
       send: (message) => this.send(message),
       subscribe: (handler) => { this.handlers.add(handler); },
@@ -202,34 +200,45 @@ class Session {
         position: 'absolute',
         tooltipSpace: (view) => view.scrollDOM.getBoundingClientRect(),
       })],
-      // What a server says about itself is the page's notice, which leaves by itself, rather than the client's dialog,
-      // which stays up until it is closed.
+      // What a server says about itself is the window's notification; what it logs goes to the plugin's lsp file.
       notificationHandlers: {
         'textDocument/publishDiagnostics': (client, params) => (client.workspace as EditorWorkspace).publishDiagnostics(params.uri,
           () => diagnostics.notificationHandlers!['textDocument/publishDiagnostics'](client, params)),
-        'window/showMessage': (_client, params) => { this.said(String(params?.message ?? '')); return true; },
-        'window/logMessage': (_client, params) => { this.logged(String(params?.message ?? '')); return true; },
+        'window/showMessage': (_client, params) => {
+          const text = String(params?.message ?? '');
+          if (text) this.context.notify[Number(params?.type) === 1 ? 'error' : Number(params?.type) === 2 ? 'warn' : 'info'](text);
+          return true;
+        },
+        'window/logMessage': (_client, params) => { this.context.log.file('lsp').info(String(params?.message ?? '')); return true; },
       },
     }).connect(transport);
     // The handshake is only what the client says about itself: a server that never answers it is still one this window can
     // write to, so what it says is kept for the tooltip and the session stays up.
     void this.client.initializing.then(() => this.up(), (problem: Error) => {
-      if (this.closed) return;
-      this.error = problem.message;
-      this.changed();
+      // The card leaves; the status dot keeps the failure until a write confirms the transport.
+      this.fail(problem);
     });
   }
 
-  private said(text: string) {
-    if (!text) return;
-    this.message = { text, shown: false };
+  private up() {
+    if (this.state === 'closed') return;
+    if (this.state === 'open') {
+      // A confirmed write retires a failure said while the session was already up.
+      if (this.error === undefined) return;
+      this.error = undefined;
+      this.changed();
+      return;
+    }
+    this.state = 'open';
+    this.error = undefined;
+    this.upSince = Date.now();
     this.changed();
   }
 
-  private up() {
-    if (this.state !== 'connecting') return;
-    this.state = 'open';
-    this.upSince = Date.now();
+  private fail(problem: Error) {
+    if (this.closed) return;
+    this.error = problem.message;
+    this.context.notify.error(problem.message);
     this.changed();
   }
 
@@ -240,8 +249,8 @@ class Session {
     const { session, generation } = this.info;
     void this.context.ui.request('lsp-write', { session, generation, data: base64(frame(message)) }).then(
       // A successful write confirms the transport even if initialization is still pending.
-      () => { if (this.state === 'closed') return; if (this.error !== undefined) { this.error = undefined; this.changed(); } this.up(); },
-      (problem: Error) => { if (this.state === 'closed') return; this.error = problem.message; this.changed(); },
+      () => this.up(),
+      (problem: Error) => this.fail(problem),
     );
   }
 
@@ -349,14 +358,12 @@ export class LanguageServices {
   private disposed = false;
   private off: (() => void)[];
   private listeners = new Set<() => void>();
-  private openingLogs = new Map<number, string>();
   private missing = new Map<string, { error: string; language: string }>();
 
   constructor(private context: UiContext, private shownFiles: () => DisplayedFile[]) {
     this.off = [
       context.ui.subscribe<LspData>('lsp-data', event => this.client(event)?.receive(event.data)),
       context.ui.subscribe<LspExit>('lsp-exit', event => this.client(event)?.exit(event.code)),
-      context.ui.subscribe<LspLog>('lsp-log', event => this.rememberLog(event, event.text)),
     ];
   }
 
@@ -381,16 +388,6 @@ export class LanguageServices {
   private client({ session, generation }: LspProcess) {
     const running = this.servers.get(session)?.client;
     return running && running.info.generation === generation ? running : undefined;
-  }
-
-  private rememberLog(process: LspProcess, text: string) {
-    if (!text) return;
-    const last = text.split('\n').pop()!;
-    const running = this.client(process);
-    if (running && !running.closed && !running.retired) {
-      running.log = last;
-      this.notify();
-    } else if (this.opening.size) this.openingLogs.set(process.generation, last);
   }
 
   private changed() {
@@ -441,9 +438,7 @@ export class LanguageServices {
           running.exit();
           group = this.servers.get(info.session)!;
         }
-        running = new Session(this.context, info, () => this.changed(), (text) => this.rememberLog(info, text));
-        running.log = this.openingLogs.get(info.generation);
-        this.openingLogs.delete(info.generation);
+        running = new Session(this.context, info, () => this.changed());
         group.client = running;
       }
       this.byFile.set(key, { session: running, options });
@@ -454,7 +449,6 @@ export class LanguageServices {
         this.opening.delete(key);
         if (!this.session(options)) this.notify();
       }
-      if (!this.opening.size) this.openingLogs.clear();
       await this.closeUnused();
     }
   }
@@ -515,7 +509,7 @@ export class LanguageServices {
   }
 
   private describe(recorded: Session): ServiceStatus {
-    return { server: recorded.info.server, root: recorded.info.root, state: recorded.state, error: recorded.error, log: recorded.log };
+    return { server: recorded.info.server, root: recorded.info.root, state: recorded.state, error: recorded.error };
   }
 
   status(options: OpenOptions): ServiceStatus | undefined {
@@ -526,13 +520,6 @@ export class LanguageServices {
     // A missing executable has no reported server name.
     if (missing) return { server: missing.language, state: 'missing', error: missing.error };
     return recorded && this.describe(recorded);
-  }
-
-  takeMessage(options: OpenOptions) {
-    const message = this.byFile.get(fileKey(options))?.session.message;
-    if (!message || message.shown) return undefined;
-    message.shown = true;
-    return message;
   }
 
   async restart(options: OpenOptions) {

@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { alert, closeWorkspace, diagnostics, drawnLines, editorPlugin, lists, lspDot, openEditorWorkspace, search, showFile, shownPanel, showWritten, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
+const { closeWorkspace, diagnostics, drawnLines, editorPlugin, lists, lspDot, notification, openEditorWorkspace, search, showFile, shownPanel, showWritten, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
 const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
 const { starts } = require('./lsp-fixtures.cjs');
 
@@ -12,11 +12,11 @@ const shared = { ...lists, tabs: lists.tabs.map((tab) => (tab === editorPlugin ?
 test('two languages share one server and both workspaces show its diagnostics for the same file', { timeout: 90000 }, () => withWindow('wangcai-editor-lsp-shared', shared, async ({ home, page, errors }) => {
   await showWritten(page, join(home, 'main.cc'), 'int main() { return 0; }\n', 'int main');
   // Each file is waited for by the name its own server says, so the count below is read after both have been read.
-  await alert(page).filter({ hasText: 'main.cc' }).waitFor({ timeout: 60000 });
+  await notification(page, 'info').filter({ hasText: 'main.cc' }).waitFor({ timeout: 60000 });
   const header = join(home, 'main.h');
   writeFileSync(header, 'int first;\nint answer;\nint answer;');
   await showFile(shownPanel(page), header, 'int answer');
-  await alert(page).filter({ hasText: 'main.h' }).waitFor({ timeout: 60000 });
+  await notification(page, 'info').filter({ hasText: 'main.h' }).waitFor({ timeout: 60000 });
   await diagnostics(shownPanel(page)).first().waitFor();
   // Open the second view before CodeMirror's 500 ms document sync.
   await page.clock.install();
@@ -32,14 +32,14 @@ test('two languages share one server and both workspaces show its diagnostics fo
   const activeFile = join(home, 'visible.h');
   writeFileSync(activeFile, 'int visible;');
   await showFile(shownPanel(page), activeFile, 'int visible');
-  await shownPanel(page).getByRole('alert').filter({ hasText: 'visible.h' }).waitFor();
+  await notification(page, 'info').filter({ hasText: 'visible.h' }).waitFor();
   const project = join(home, 'other-project'), preview = join(project, 'preview.c');
   mkdirSync(project);
   writeFileSync(join(project, '.clangd'), '');
   writeFileSync(preview, 'int preview;');
   await search(page, 'preview.c');
   await waitForPath(shownPanel(page), preview);
-  await alert(page).filter({ hasText: 'preview.c' }).waitFor();
+  await notification(page, 'info').filter({ hasText: 'preview.c' }).waitFor();
   assert.equal(starts(home), 2);
   await closeWorkspace(workspaceTabs(page).first());
   await until(async () => (await workspaceTabs(page).count()) === 1);

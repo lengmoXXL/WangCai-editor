@@ -17,7 +17,7 @@ import { DiffView, parseGitUri } from './diff';
 import { fileBuffers, type OpenFile } from './files';
 import { Search, searchLocationKey } from './search';
 import { fileKey, type FileClick, type GitUri, type History, type HistoryEntry } from '../shared';
-import { Address, Glass, Navigation, Notice, Overlay, pageOf, useNotice, writing, type Navigate, type PageProps } from './chrome';
+import { Address, Glass, Navigation, Overlay, pageOf, writing, type Navigate, type PageProps } from './chrome';
 import './style.css';
 
 const identity = { id: 'editor', title: '编辑器' };
@@ -105,29 +105,23 @@ Vim.defineEx('write', 'w', (cm) => {
 
 const stateLabels: Record<ServiceStatus['state'], string> = { connecting: '正在启动', open: '运行中', closed: '已退出', missing: '未启动' };
 
-function LspStatus({ file, report }: { file: HistoryEntry; report: (text: string) => void }) {
+function LspStatus({ file }: { file: HistoryEntry }) {
   const [, rerender] = useReducer((count: number) => count + 1, 0);
-  const indicator = useRef<HTMLDivElement>(null);
   useEffect(() => services?.subscribe(rerender), []);
   const options = serviceFor(file);
-  useEffect(() => {
-    if (!indicator.current?.checkVisibility()) return;
-    const message = options && services?.takeMessage(options);
-    if (message) report(message.text);
-  });
   const status = options && services?.status(options);
   if (!options || !status) return null;
-  return <div className="editor-lsp-wrap" ref={indicator}>
-    <button className={`editor-icon editor-lsp ${status.state}`} type="button" aria-label={`语言服务：${status.server}`}
+  const failed = status.state === 'connecting' && !!status.error;
+  return <div className="editor-lsp-wrap">
+    <button className={`editor-icon editor-lsp ${status.state}${failed ? ' failed' : ''}`} type="button" aria-label={`语言服务：${status.server}`}
       onClick={() => void services?.restart(options)}>
       <span className="editor-lsp-dot" />
     </button>
     <div className="editor-lsp-detail" role="tooltip">
       <span className="editor-lsp-name">{status.server}</span>
-      <span>{stateLabels[status.state]}</span>
+      <span>{failed ? '启动失败' : stateLabels[status.state]}</span>
       {status.root && <span>{status.root}</span>}
       {status.error && <span>{status.error}</span>}
-      {status.log && <span>{status.log}</span>}
       <span>{status.state === 'missing' ? '点击重试' : '点击重启这个服务'}</span>
     </div>
   </div>;
@@ -148,7 +142,7 @@ const keptShare = () => {
   return kept > 0 && kept <= 1 ? kept : 1;
 };
 
-function EditorPage({ context, file, opened, peeking, navigate, report, preview }: { context: UiContext; file: HistoryEntry; opened: OpenFile; peeking: boolean; navigate: Navigate; report: (text: string) => void; preview: boolean }) {
+function EditorPage({ context, file, opened, peeking, navigate, preview }: { context: UiContext; file: HistoryEntry; opened: OpenFile; peeking: boolean; navigate: Navigate; preview: boolean }) {
   const element = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLDivElement>(null);
   const divider = useRef<HTMLDivElement>(null);
@@ -171,7 +165,7 @@ function EditorPage({ context, file, opened, peeking, navigate, report, preview 
   // Reconfigure the server in place to preserve editor history and in-progress input.
   const server = useMemo(() => new Compartment(), []);
   const previewComp = useMemo(() => new Compartment(), []);
-  const previewExtension = useMemo(() => preview ? markdownPreview(context, file, navigate, report) : [], [preview, context, key, navigate, report]);
+  const previewExtension = useMemo(() => preview ? markdownPreview(context, file, navigate) : [], [preview, context, key, navigate]);
   // A replacement session needs a new extension even when the file stays open.
   const link = useMemo(() => (options && services ? services.extension(options, () => opened.buffer.text!) : []), [options, session, opened]);
   useEffect(() => {
@@ -229,7 +223,7 @@ function EditorPage({ context, file, opened, peeking, navigate, report, preview 
       write: () => {
         const { buffer } = opened;
         if (buffer.dirty && buffer.error) void buffer.flush();
-        else report('文件自动写回，无需 :w');
+        else context.notify.info('文件自动写回，无需 :w');
       },
     });
     const offTheme = context.global.subscribe<Theme>('theme', (next) => {
@@ -241,7 +235,7 @@ function EditorPage({ context, file, opened, peeking, navigate, report, preview 
       view.destroy();
       control.current = undefined;
     };
-  }, [context, file.path, opened, report]);
+  }, [context, file.path, opened]);
 
   useLayoutEffect(() => {
     const view = control.current;
@@ -400,7 +394,6 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
   const [opened, setOpened] = useState<OpenFile>();
   const buffer = opened?.buffer;
   const [, redraw] = useReducer((n: number) => n + 1, 0);
-  const [notice, report] = useNotice();
   const markdown = useSyncExternalStore(subscribeModes, () => languageOf(file.path)) === 'markdown';
   const [previewEnabled, setPreviewEnabled] = useState(true);
   const preview = markdown && previewEnabled;
@@ -415,39 +408,39 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
   useEffect(() => {
     if (readSettled) onRead(key);
   }, [readSettled, key, onRead]);
-  const error = buffer?.text !== undefined ? buffer.error : '';
   return <section className="editor" aria-label="编辑器">
-    <Navigation context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} dirty={buffer?.dirty ?? false}
+    <Navigation context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} dirty={buffer?.dirty ?? false} dirtyFailed={buffer?.writeFailed ?? false}
       markdown={markdown} preview={preview} togglePreview={() => setPreviewEnabled(on => !on)}
-      refresh={() => buffer?.read()} report={report} lsp={<LspStatus file={file} report={report} />} />
+      refresh={() => buffer?.read()} lsp={<LspStatus file={file} />} />
     <div className="editor-main">
-      <Notice text={buffer?.dirty && error ? `写回失败\n${error}\n解决后按 :w 重试` : error || notice} />
+      {buffer?.error && !buffer.writeFailed && buffer.text !== undefined && <div className="file-message" role="status">读取失败，点击刷新重试</div>}
       {opened && opened.buffer.text !== undefined
-        ? <EditorPage context={context} file={file} opened={opened} peeking={peeking} navigate={navigate} report={report} preview={preview} />
-        : <div className="file-message" role={buffer?.error ? 'alert' : undefined}>{buffer?.error || '正在读取…'}</div>}
+        ? <EditorPage context={context} file={file} opened={opened} peeking={peeking} navigate={navigate} preview={preview} />
+        : <div className="file-message">{buffer?.error ? '读取失败，点击刷新重试' : '正在读取…'}</div>}
     </div>
   </section>;
 }
 
-function EmptyPage({ context, base, navigate, loading, workspaceError, openSearch }: { context: UiContext; base?: FileClick; navigate: (file: FileClick) => void; loading: boolean; workspaceError: string; openSearch?: () => void }) {
-  const [notice, report] = useNotice();
+function EmptyPage({ context, base, navigate, loading, failed, retry, openSearch }: { context: UiContext; base?: FileClick; navigate: (file: FileClick) => void; loading: boolean; failed?: boolean; retry?: () => void; openSearch?: () => void }) {
   return <section className="editor" aria-label="编辑器">
     <header className="editor-header">
-      <Address context={context} base={base} navigate={navigate} report={report} />
-      {base && openSearch && <div className="editor-tail">
-        <button className="editor-icon" aria-label="搜索" title="搜索" onClick={openSearch}><Glass /></button>
-      </div>}
+      <Address context={context} base={base} navigate={navigate} />
+      <div className="editor-tail">
+        {failed && retry && <button className="editor-icon" aria-label="刷新" title="重新解析工作区" onClick={retry}>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.3 6.7A5.3 5.3 0 1 0 12 12 M13.3 2.7v4h-4" /></svg>
+        </button>}
+        {base && openSearch && <button className="editor-icon" aria-label="搜索" title="搜索" onClick={openSearch}><Glass /></button>}
+      </div>
     </header>
-    <Notice text={notice} />
-    <div className="file-message" role={workspaceError ? 'alert' : undefined}>
-      {workspaceError || (loading ? '正在读取…' : base ? '在 files 里点一个文件，或者在这里输入路径' : '请选择一个已连接的终端')}
+    <div className="file-message">
+      {loading ? '正在读取…' : failed ? '工作区解析失败，点击刷新重试' : base ? '在 files 里点一个文件，或者在这里输入路径' : '请选择一个已连接的终端'}
     </div>
   </section>;
 }
 
 // Search can preview a file while the history still points to the visited entry.
-function Body({ context, navigate, back, forward, openSearch, workspace, loading, workspaceError, file, comparison, read, onRead, visited, searching, closeSearch, peek, accept, restoreFocus }: Omit<PageProps, 'file'> & {
-  workspace?: FileClick; loading: boolean; workspaceError: string; file?: HistoryEntry; comparison?: GitUri; read: boolean; onRead: (key: string) => void; visited?: HistoryEntry;
+function Body({ context, navigate, back, forward, openSearch, workspace, loading, scopeFailed, retryScope, file, comparison, read, onRead, visited, searching, closeSearch, peek, accept, restoreFocus }: Omit<PageProps, 'file'> & {
+  workspace?: FileClick; loading: boolean; scopeFailed: boolean; retryScope: () => void; file?: HistoryEntry; comparison?: GitUri; read: boolean; onRead: (key: string) => void; visited?: HistoryEntry;
   searching: boolean; closeSearch: () => void; peek: (file: FileClick) => void; accept: (file: FileClick) => void; restoreFocus: () => void;
 }) {
   const key = file && fileKey(file);
@@ -455,7 +448,7 @@ function Body({ context, navigate, back, forward, openSearch, workspace, loading
   const searchOpen = searching && !comparison && !!searchBase;
   useLayoutEffect(restoreFocus, [key, searchOpen, restoreFocus]);
   return <div className={searchOpen ? 'editor-body searching' : 'editor-body'}>
-    {!file ? <EmptyPage context={context} base={loading ? undefined : workspace} navigate={navigate} loading={loading} workspaceError={workspaceError} openSearch={openSearch} />
+    {!file ? <EmptyPage context={context} base={loading ? undefined : workspace} navigate={navigate} loading={loading} failed={scopeFailed} retry={retryScope} openSearch={openSearch} />
       : comparison
       ? <DiffView key={key} context={context} file={file} uri={comparison} navigate={navigate} back={back} forward={forward} />
       : <FileView key={key} context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} peeking={searchOpen} onRead={onRead} />}
@@ -499,8 +492,8 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
     container.style.fontFamily = context.host.config.font.family;
     const mounted = createRoot(container);
     let workspace: FileClick | undefined;
-    let workspaceError = '';
     let loading = false;
+    let scopeFailed = false;
     let scopeRequest = 0;
     let front: WorkspaceActive | null = null;
     // Navigation clears the search preview unless the caller is moving its selection.
@@ -581,26 +574,25 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
       }
       mounted.render(<Body context={context} navigate={navigate}
         back={canStep(-1) ? () => step(-1) : undefined} forward={canStep(1) ? () => step(1) : undefined}
-        openSearch={openSearch} workspace={workspace} loading={loading} workspaceError={workspaceError}
+        openSearch={openSearch} workspace={workspace} loading={loading} scopeFailed={scopeFailed} retryScope={() => resolveScope(front)}
         file={file} comparison={comparison} read={read} onRead={onRead} visited={history.entries[history.index]}
         searching={view.searching} closeSearch={closeSearch} peek={peek} accept={accept} restoreFocus={restoreFocus} />);
     };
-    const finishScope = (resolved?: FileClick, error = '') => {
+    const finishScope = (resolved?: FileClick) => {
       workspace = resolved;
-      workspaceError = error;
       loading = false;
       if (!workspace && !history.entries[history.index] && view.searching) closeSearch();
       else render();
     };
     const resolveScope = (value: WorkspaceActive | null) => {
       const request = ++scopeRequest;
+      scopeFailed = false;
       if (!value) { finishScope(); return; }
-      workspaceError = '';
       loading = true;
       render();
       void context.ui.request<FileClick>('resolve', value)
         .then(resolved => { if (request === scopeRequest) finishScope(resolved); })
-        .catch((problem: Error) => { if (request === scopeRequest) finishScope(undefined, problem.message); });
+        .catch((problem: Error) => { if (request === scopeRequest) { scopeFailed = true; context.notify.error(problem.message); finishScope(undefined); } });
     };
     const offWorkspace = context.global.subscribe<WorkspaceActive | null>('workspace:active', value => {
       if (workspaceId !== undefined && value && value.workspaceId !== workspaceId) {

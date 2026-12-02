@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { mkdirSync, renameSync, symlinkSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { clickFile, codeShowing, editorTab, lists, machine, openEditorWorkspace, refreshButton, shownPanel, shows, showWritten, workspaceTabs } = require('./editor-ui.cjs');
+const { clickFile, codeShowing, editorTab, lists, machine, notification, openEditorWorkspace, refreshButton, shownPanel, shows, showWritten, workspaceTabs } = require('./editor-ui.cjs');
 const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
 
 // The file both cases open, and the text it is opened with.
@@ -26,7 +26,7 @@ test('refreshing a newly created file restores its watch', { timeout: 90000 }, (
   await openEditorWorkspace(page);
   await clickFile(page, { type: 'file', machine, path });
   const panel = shownPanel(page);
-  await panel.getByRole('alert').waitFor();
+  await notification(page, 'error').first().waitFor();
   writeFileSync(path, 'created');
   await refreshButton(panel).click();
   await codeShowing(panel, 'created').waitFor();

@@ -16,7 +16,7 @@ const emptyMessage: Record<SearchMode, string> = {
 
 type SearchRow = { key: string; title: string; detail?: string; depth?: number; target: Pick<FileClick, 'path' | 'line' | 'column'>; marks?: ReadonlyArray<number> };
 type SearchRequest = { machine: FileClick['machine']; path: string; args: string[] };
-type SearchResults<T> = { request: SearchRequest; rows: T[]; error?: string };
+type SearchResults<T> = { request: SearchRequest; rows: T[]; failed?: boolean };
 export const searchLocationKey = (file: FileClick) => JSON.stringify([fileKey(file), file.line, file.column]);
 
 // Flags after a standalone -- go to rg.
@@ -50,7 +50,7 @@ export function Search({ context, services, visited, workspace, workspaceLoading
   const [listing, setListing] = useState<SearchResults<string>>();
   const [grep, setGrep] = useState<SearchResults<SearchHit>>();
   const [symbols, setSymbols] = useState<FileSymbol[]>();
-  const [symbolError, setSymbolError] = useState('');
+  const [symbolsFailed, setSymbolsFailed] = useState(false);
   const list = useRef<HTMLDivElement>(null);
   const machine = workspace.machine;
   const directory = directoryOf(workspace);
@@ -68,27 +68,28 @@ export function Search({ context, services, visited, workspace, workspaceLoading
   const grepped = grep?.request === grepRequest ? grep : undefined;
   const files = listed?.rows;
   const matches = grepped?.rows;
+  const failSearch = (problem: Error) => { context.log.error(problem.message); context.notify.error('搜索失败'); };
   useEffect(() => {
     if (fileRequest === undefined) return;
     let alive = true;
     const timer = setTimeout(() => {
       void context.ui.request<string[]>('find-files', fileRequest)
         .then((rows) => { if (alive) setListing({ request: fileRequest, rows }); })
-        .catch((problem: Error) => { if (alive) setListing({ request: fileRequest, rows: [], error: problem.message }); });
+        .catch((problem: Error) => { if (alive) { setListing({ request: fileRequest, rows: [], failed: true }); failSearch(problem); } });
     }, 150);
     return () => { alive = false; clearTimeout(timer); };
   }, [context, fileRequest]);
   useEffect(() => {
     if (mode !== 'symbols' || !visited) return;
-    setSymbolError('');
     // A cross-file preview closes the visited document on its server. Restore it before asking for its symbols.
     if (!visitedReady) { peek(visited); setSymbols(undefined); return; }
     const options = services && serviceFor(visited);
+    setSymbolsFailed(false);
     if (!options) { setSymbols([]); return; }
     let alive = true;
     void services.symbols(options)
       .then((found) => { if (alive) { setSymbols(found); } })
-      .catch((problem: Error) => { if (alive) { setSymbols([]); setSymbolError(problem.message); } });
+      .catch((problem: Error) => { if (alive) { setSymbols([]); setSymbolsFailed(true); failSearch(problem); } });
     return () => { alive = false; };
   }, [mode, services, visitedReady, peek, visited]);
   useEffect(() => {
@@ -97,7 +98,7 @@ export function Search({ context, services, visited, workspace, workspaceLoading
     const timer = setTimeout(() => {
       void context.ui.request<SearchHit[]>('grep', grepRequest)
         .then((rows) => { if (alive) setGrep({ request: grepRequest, rows }); })
-        .catch((problem: Error) => { if (alive) setGrep({ request: grepRequest, rows: [], error: problem.message }); });
+        .catch((problem: Error) => { if (alive) { setGrep({ request: grepRequest, rows: [], failed: true }); failSearch(problem); } });
     }, 150);
     return () => { alive = false; clearTimeout(timer); };
   }, [context, grepRequest]);
@@ -139,10 +140,11 @@ export function Search({ context, services, visited, workspace, workspaceLoading
       .sort((a, b) => b.score - a.score || positions.get(a.obj)! - positions.get(b.obj)!)
       .map((one) => ({ ...one.obj, marks: one.indexes })));
   }, [mode, needle, directory, visited?.path, files, matches, symbols]);
-  const note = mode === 'symbols' ? (visited ? symbolError : '请先打开一个文件')
+  const note = mode === 'symbols' && !visited ? '请先打开一个文件'
     : workspaceLoading ? '正在读取工作区…'
-      : mode === 'files' ? listed?.error
-        : grepped?.error ?? (grepRequest && !grepped ? '正在搜索…' : undefined);
+    : mode === 'grep' && grepRequest && !grepped ? '正在搜索…' : undefined;
+  // A failed request keeps its own note: an empty list after a failure is not a search with no results.
+  const failed = mode === 'grep' ? !!grepped?.failed : mode === 'symbols' ? symbols !== undefined && symbolsFailed : !!listed?.failed;
   const at = chosen === 'match'
     ? rows.findIndex((row) => mode !== 'symbols' || !needle || !!row.marks?.length)
     : rows.findIndex(row => row.key === chosen);
@@ -197,7 +199,7 @@ export function Search({ context, services, visited, workspace, workspaceLoading
         <span className="search-title">{marked(row.title, row.marks)}</span>
         {row.detail && <span className="search-detail">{row.detail}</span>}
       </button>)}
-      {answered && !rows.length && !note && <div className="file-message">{emptyMessage[mode]}</div>}
+      {answered && !rows.length && !note && <div className="file-message">{failed ? '搜索失败' : emptyMessage[mode]}</div>}
     </div>
   </div>;
 }

@@ -14,11 +14,18 @@ const advanceClock = async (t, ms) => {
   await new Promise(setImmediate);
 };
 
+// The SDK's reporting endpoints: corner cards that also log, and named log files beside the plugin's own.
+const reporting = () => {
+  const logged = [], notified = [];
+  const logger = { info: m => logged.push(m), warn: m => logged.push(m), error: m => logged.push(m) };
+  return { logged, notified, log: { ...logger, file: () => logger }, notify: { info: m => notified.push(m), warn: m => notified.push(m), error: m => notified.push(m) } };
+};
+
 test('symbol requests wait for a pending open and finish as soon as it reports no server', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const reply = Promise.withResolvers();
   const file = { machine: { id: 'local' }, path: '/work/config.json', language: 'json' };
-  const services = new LanguageServices({ ui: { subscribe() { return () => {}; }, request() { return reply.promise; } } }, () => [file]);
+  const services = new LanguageServices({ ...reporting(), ui: { subscribe() { return () => {}; }, request() { return reply.promise; } } }, () => [file]);
   try {
     const opening = services.open(file);
     let result;
@@ -39,7 +46,7 @@ for (const phase of ['initialization', 'request', 'retry delay']) test(`pending 
   const opening = Promise.withResolvers(), handlers = new Map(), requests = [];
   const file = { machine: { id: 'local' }, path: '/work/file.c', language: 'c' };
   const info = { session: 'project', generation: 1, root: '/work', server: 'clangd' };
-  const services = new LanguageServices({ ui: {
+  const services = new LanguageServices({ ...reporting(), ui: {
     subscribe(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); },
     async request(name, data) {
       if (name === 'lsp-open') return opening.promise;
@@ -206,13 +213,14 @@ test('a process already dead at attach uses the three restart attempts', async t
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const handlers = new Map(), listeners = new Map();
   let spawns = 0;
+  const report = reporting();
   const ui = {
     handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); },
     subscribe(name, fn) { listeners.set(name, fn); return () => listeners.delete(name); },
     publish(name, data) { listeners.get(name)?.(data); },
     async request(name, data) { return handlers.get(name)(data); },
   };
-  const dispose = activate({ host: { config: {}, dataDirectory: __dirname }, ui,
+  const dispose = activate({ host: { config: {}, dataDirectory: __dirname }, ui, ...report,
     async connect() { return {
       disconnect() {}, fs: { async stat() { return null; } }, subprocess: {
         async exec() { return { code: 0, stdout: Buffer.from('/bin\0/bin/clangd\n') }; },
@@ -225,15 +233,15 @@ test('a process already dead at attach uses the three restart attempts', async t
     }; },
   });
   const file = { machine: { id: 'local' }, path: '/work/test.c', language: 'c' };
-  const services = new LanguageServices({ ui }, () => [file]);
+  const services = new LanguageServices({ ...report, ui }, () => [file]);
   try {
     await services.open(file);
     assert.equal(services.status(file).state, 'closed');
-    assert.equal(services.status(file).log, 'startup error 1');
+    assert.equal(report.logged.at(-1), 'startup error 1');
     await new Promise(setImmediate);
     for (const delay of [1000, 3000, 7000]) await advanceClock(t, delay);
     assert.equal(spawns, 4);
-    assert.equal(services.status(file).log, 'startup error 4');
+    assert.equal(report.logged.at(-1), 'startup error 4');
     t.mock.timers.runAll();
     await new Promise(setImmediate);
     assert.equal(spawns, 4);
@@ -275,7 +283,7 @@ for (const order of ['before', 'after']) test(`the old exit delivered ${order} t
       },
     }; },
   });
-  const services = new LanguageServices({ ui }, () => [first, second]);
+  const services = new LanguageServices({ ...reporting(), ui }, () => [first, second]);
   try {
     await services.open(first);
     const old = services.session(first).info;
@@ -287,7 +295,6 @@ for (const order of ['before', 'after']) test(`the old exit delivered ${order} t
     reply.resolve();
     await opening;
     if (order === 'after') listeners.get('lsp-exit')(oldExit);
-    listeners.get('lsp-log')({ ...old, text: 'retired server' });
     await ui.request('lsp-close', old);
     await assert.rejects(ui.request('lsp-write', { ...old, data: '' }), /已关闭/);
     await advanceClock(t, 1000);
@@ -295,7 +302,7 @@ for (const order of ['before', 'after']) test(`the old exit delivered ${order} t
     assert.deepEqual(writes, [1, 2]);
     assert.equal(services.session(first), services.session(second));
     assert.equal(services.status(second).state, 'open');
-    assert.equal(services.status(second).log, undefined);
+    assert.equal(services.status(second).error, undefined);
   } finally { services.dispose(); await dispose(); }
 });
 
@@ -305,7 +312,7 @@ for (const [uptime, extraTries] of [[29_999, 0], [30_000, 3]]) test(`an exhauste
   const file = { machine: { id: 'local' }, path: '/work/file.c', language: 'c' };
   const info = { session: 'project', root: '/work', server: 'clangd' };
   let starts = 0;
-  const services = new LanguageServices({ ui: {
+  const services = new LanguageServices({ ...reporting(), ui: {
     subscribe(name, fn) { listeners.set(name, fn); return () => listeners.delete(name); },
     async request(name) {
       if (name === 'lsp-open') return { ...info, generation: ++starts };
@@ -345,7 +352,7 @@ test('reopening a project during backoff gets its own three restart attempts', a
   const file = { machine: { id: 'local' }, path: '/work/first.c', language: 'c' };
   const second = { ...file, path: '/work/second.c' };
   let shown = [file];
-  const services = new LanguageServices({ ui: {
+  const services = new LanguageServices({ ...reporting(), ui: {
     subscribe() { return () => {}; },
     async request(name, params) {
       if (name !== 'lsp-open') return;
@@ -378,7 +385,7 @@ for (const mode of ['automatic', 'manual']) test(`${mode} restart resolves new r
   let shown = [visited];
   let nested = false;
   let fail = true;
-  const services = new LanguageServices({ ui: {
+  const services = new LanguageServices({ ...reporting(), ui: {
     subscribe(name, fn) { listeners.set(name, fn); return () => listeners.delete(name); },
     async request(name, params) {
       if (name === 'lsp-close') closes.push(params.session);
@@ -434,7 +441,7 @@ for (const healthy of [false, true]) test(`a replacement that exits during an ou
   const info = { session: 'project', root: '/work', server: 'clangd' };
   const pending = Promise.withResolvers(), listeners = new Map(), opens = [];
   let shown = [first];
-  const services = new LanguageServices({ ui: {
+  const services = new LanguageServices({ ...reporting(), ui: {
     subscribe(name, fn) { listeners.set(name, fn); return () => listeners.delete(name); },
     async request(name, file) {
       if (name !== 'lsp-open') return;
@@ -480,7 +487,7 @@ test('an old open response cannot reclaim a file after the tab reopens it in a n
   const file = { machine: { id: 'local' }, path: '/work/sub/a.c', language: 'c' };
   const pending = Promise.withResolvers(), closes = [];
   let shown = [file], nested = false;
-  const services = new LanguageServices({ ui: {
+  const services = new LanguageServices({ ...reporting(), ui: {
     subscribe() { return () => {}; },
     async request(name, params) {
       if (name === 'lsp-close') closes.push(params.session);
@@ -501,19 +508,55 @@ test('an old open response cannot reclaim a file after the tab reopens it in a n
   } finally { services.dispose(); }
 });
 
-test('a live initialization timeout reaches status listeners', async t => {
+test('a live initialization timeout is said on a card and kept as the status error', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const file = { machine: { id: 'local' }, path: '/work/test.c', language: 'c' };
-  const services = new LanguageServices({ ui: {
+  const report = reporting();
+  const services = new LanguageServices({ ...report, ui: {
     subscribe() { return () => {}; },
     async request(name) { if (name === 'lsp-open') return { session: 'project', generation: 1, root: '/work', server: 'clangd' }; },
   } }, () => [file]);
   try {
     await services.open(file);
-    let error;
-    services.subscribe(() => { error = services.status(file)?.error; });
     await advanceClock(t, 10001);
-    assert.match(error, /timed out/i);
+    assert.equal(report.notified.length, 1);
+    assert.match(report.notified[0], /timed out/i);
+    // The card leaves by itself; the status keeps the failure so the dot can still say why.
+    assert.match(services.status(file).error, /timed out/i);
+    assert.ok(services.session(file), 'a server that never answered the handshake stays writable');
+  } finally { services.dispose(); }
+});
+
+test('a refused write keeps its reason on the status until the transport is confirmed', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const file = { machine: { id: 'local' }, path: '/work/test.c', language: 'c' };
+  const report = reporting();
+  const listeners = new Map();
+  const info = { session: 'project', generation: 1, root: '/work', server: 'clangd' };
+  let refuse = true, initializeId;
+  const services = new LanguageServices({ ...report, ui: {
+    subscribe(name, fn) { listeners.set(name, fn); return () => listeners.delete(name); },
+    async request(name, data) {
+      if (name === 'lsp-open') return info;
+      if (name !== 'lsp-write') return;
+      const message = JSON.parse(Buffer.from(data.data, 'base64').toString().split('\r\n\r\n')[1]);
+      if (message.method === 'initialize') initializeId = message.id;
+      if (refuse) throw new Error('pipe broken');
+    },
+  } }, () => [file]);
+  try {
+    await services.open(file);
+    await new Promise(setImmediate);
+    // The failure stays on the status: the dot must not read as a plain 正在启动 after the card leaves.
+    assert.equal(services.status(file).state, 'connecting');
+    assert.equal(services.status(file).error, 'pipe broken');
+    assert.ok(report.notified.includes('pipe broken'));
+    refuse = false;
+    const body = JSON.stringify({ jsonrpc: '2.0', id: initializeId, result: { capabilities: {} } });
+    listeners.get('lsp-data')({ ...info, data: Buffer.from(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`).toString('base64') });
+    await new Promise(setImmediate);
+    assert.equal(services.status(file).state, 'open');
+    assert.equal(services.status(file).error, undefined);
   } finally { services.dispose(); }
 });
 
@@ -524,7 +567,7 @@ test('closing the last tab retires a server whose initial open is still pending'
   const online = { machine: { id: 'local' }, path: '/online.c', language: 'c' };
   const file = { machine: { id: 'remote' }, path: '/project/a.c', language: 'c' };
   let shown = [online, file];
-  const services = new LanguageServices({ ui: {
+  const services = new LanguageServices({ ...reporting(), ui: {
     subscribe() { return () => {}; },
     async request(method, params) {
       calls.push([method, params]);
@@ -552,7 +595,7 @@ test('closing another workspace retains a project while its replacement file is 
   const other = { ...first, machine: { id: 'remote' } };
   let shown = [first, other];
   const live = new Set(), starts = [];
-  const services = new LanguageServices({ ui: {
+  const services = new LanguageServices({ ...reporting(), ui: {
     subscribe() { return () => {}; },
     async request(name, data) {
       if (name === 'lsp-close') live.delete(data.session);

@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { mkdirSync, statSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { activeLineBox, alert, backButton, clickFile, codeContent, collectErrors, createWorkspace, cursorAt, drawnCloseButtons, drawnLines, editorFocused, editorPanels, editorPlugin, editorTab, editorView, filesColumn, filesPlugin, forwardButton, goToPath, landedOn, lineBoxes, lineShown, lists, machine, openDirectoryButton, openEditorWorkspace, openWorkspaces, refreshButton, selectionClass, selectionMarks, showAfter, showFile, shownPanel, shows, showWritten, storedHistory, viewMenu, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
+const { activeLineBox, backButton, clickFile, codeContent, collectErrors, createWorkspace, cursorAt, drawnCloseButtons, drawnLines, editorFocused, editorPanels, editorPlugin, editorTab, editorView, filesColumn, filesPlugin, forwardButton, goToPath, landedOn, lineBoxes, lineShown, lists, machine, notification, openDirectoryButton, openEditorWorkspace, openWorkspaces, refreshButton, selectionClass, selectionMarks, showAfter, showFile, shownPanel, shows, showWritten, storedHistory, viewMenu, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
 const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
 
 const firstLine = 'const first = 1;';
@@ -30,9 +30,9 @@ test('a file link opens as its text, and a path that cannot be read says so', { 
   await showFile(shownPanel(page), markdown, markdownLine);
   await page.screenshot({ path: 'test/output/screenshots/editor-text.png' });
   await goToPath(shownPanel(page), binary);
-  await alert(page).filter({ hasText: '暂不支持二进制' }).waitFor();
+  await notification(page, 'error').filter({ hasText: '暂不支持二进制' }).waitFor();
   await goToPath(shownPanel(page), join(home, 'missing.ts'));
-  await alert(page).filter({ hasText: '路径不存在' }).waitFor();
+  await notification(page, 'error').filter({ hasText: '路径不存在' }).waitFor();
   assert.deepEqual(errors, []);
 }));
 

@@ -43,7 +43,8 @@ const collectErrors = (page, errors) => {
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
 };
 
-const alert = (scope) => scope.getByRole('alert');
+// The window's corner cards: what a plugin says through notify, each leaving by itself.
+const notification = (page, level) => page.locator(level ? `.notification.${level}` : '.notification');
 
 const openWorkspaces = (page) => page.evaluate(async (plugin) => (await window.wangcai.call('request', plugin, 'config')).workspaces, terminalAgentPlugin);
 const localMachineState = (page) => page.evaluate(async ({ plugin, id }) => {
@@ -228,7 +229,7 @@ module.exports = {
   editorPanels,
   filesColumn,
   collectErrors,
-  alert,
+  notification,
   openWorkspaces,
   localMachineState,
   storedHistory,

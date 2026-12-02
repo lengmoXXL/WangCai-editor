@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { mkdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } = require('node:fs');
 const { dirname, join } = require('node:path');
-const { backButton, lists, machine, openEditorWorkspace, clickFile } = require('./editor-ui.cjs');
+const { backButton, lists, machine, openEditorWorkspace, clickFile, refreshButton, shownPanel } = require('./editor-ui.cjs');
 const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
 
 // A repository with one file committed and then changed in the worktree, so an unstaged comparison has two sides.
@@ -481,4 +481,17 @@ test('a large comparison marks only changed lines, not one crude block', { timeo
   assert.deepEqual(errors, []);
 }));
 
-
+test('a comparison that cannot be read says so, and refresh reads it once the repository exists', { timeout: 120000 }, () => withWindow('wangcai-editor-diff-fails', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'loose.txt');
+  writeFileSync(file, 'loose text\n');
+  await openEditorWorkspace(page);
+  await clickFile(page, { type: 'file', machine, path: `git://${file}@:empty~:worktree` });
+  const panel = shownPanel(page);
+  // Outside a repository the read fails; the page must not keep saying 正在读取….
+  await panel.getByText('差异读取失败，点击刷新重试', { exact: true }).waitFor();
+  execFileSync('git', ['-C', home, 'init', '-q']);
+  await refreshButton(panel).click();
+  await lineShown(page, diffHost, 'loose text');
+  await panel.getByText('差异读取失败，点击刷新重试', { exact: true }).waitFor({ state: 'detached' });
+  assert.deepEqual(errors, []);
+}));
