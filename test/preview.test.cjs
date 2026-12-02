@@ -132,6 +132,52 @@ test('o and O continue Markdown lists, including the first line', { timeout: 120
   assert.deepEqual(errors, []);
 }));
 
+test('vim paste keeps its text without gaining a Markdown list marker', { timeout: 120000 }, () => withWindow('wangcai-editor-list-paste', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'paste.md');
+  await showWritten(page, file, '- head\n\ntail\n', 'head');
+  await lineBoxes(shownPanel(page)).filter({ hasText: 'head' }).first().click();
+  await page.keyboard.press('j');
+  await page.keyboard.press('y');
+  await page.keyboard.press('y');
+  await page.keyboard.press('g');
+  await page.keyboard.press('g');
+  await page.keyboard.press('P');
+  await page.keyboard.press('Escape');
+  await until(() => readFileSync(file, 'utf8') === '\n- head\n\ntail\n');
+  assert.deepEqual(errors, []);
+}));
+
+test('vim macro replay continues a Markdown list and leaves an empty-line paste unmarked', { timeout: 120000 }, () => withWindow('wangcai-editor-list-macro', lists, async ({ home, page, errors }) => {
+  const press = async (...keys) => { for (const key of keys) await page.keyboard.press(key); };
+  // A replayed o continues the marker even after an operator edit cleared the last recorded action.
+  const file = join(home, 'macro.md');
+  await showWritten(page, file, '- head\n- tail\n', 'head');
+  await md(page, 'cm-md-bullet').waitFor();
+  await lineBoxes(shownPanel(page)).filter({ hasText: 'head' }).first().click();
+  await press('Escape', 'q', 'b', 'o');
+  await page.keyboard.type('X');
+  await press('Escape', 'q');
+  await until(() => readFileSync(file, 'utf8') === '- head\n- X\n- tail\n');
+  await press('g', 'g', 'x', 'u', 'g', 'g', '@', 'b');
+  await until(() => readFileSync(file, 'utf8') === '- head\n- X\n- X\n- tail\n');
+  // A replayed P of an empty line gains no marker even though O was the last recorded action.
+  const paste = join(home, 'paste.md');
+  await showWritten(page, paste, '- head\n\n- tail\n', 'head');
+  await md(page, 'cm-md-bullet').waitFor();
+  await lineBoxes(shownPanel(page)).filter({ hasText: 'head' }).first().click();
+  await press('Escape', 'j', 'y', 'y', 'q', 'a', 'g', 'g', 'P', 'q');
+  await until(() => readFileSync(paste, 'utf8') === '\n- head\n\n- tail\n');
+  await press('u');
+  await until(() => readFileSync(paste, 'utf8') === '- head\n\n- tail\n');
+  await press('g', 'g', 'O', 'Escape');
+  await until(() => readFileSync(paste, 'utf8') === '- \n- head\n\n- tail\n');
+  await press('u');
+  await until(() => readFileSync(paste, 'utf8') === '- head\n\n- tail\n');
+  await press('g', 'g', '@', 'a');
+  await until(() => readFileSync(paste, 'utf8') === '\n- head\n\n- tail\n');
+  assert.deepEqual(errors, []);
+}));
+
 test('a bold run closed against a CJK letter still renders, its stars hidden', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-cjk-bold', lists, async ({ home, page, errors }) => {
   const file = join(home, 'cjk.md');
   const line = '**1885 年《伦敦之后》**第一次系统写;**1912 年《猩红瘟疫》**把镜头移开。';

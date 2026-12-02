@@ -1,9 +1,9 @@
 import { indentService, syntaxTree } from '@codemirror/language';
-import { Compartment, EditorState, RangeSet, RangeValue, StateField, Transaction, type Extension, type Line, type Range } from '@codemirror/state';
+import { Compartment, EditorState, RangeSet, RangeValue, StateField, type Extension, type Line, type Range } from '@codemirror/state';
 import { EditorView, ViewPlugin, keymap } from '@codemirror/view';
 import { NodeProp, type SyntaxNode, type Tree } from '@lezer/common';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
-import { CodeMirror, type CodeMirrorV } from '@replit/codemirror-vim';
+import { CodeMirror, Vim, type ActionFn } from '@replit/codemirror-vim';
 import { languageForPath, type SyntaxLanguage, type SyntaxLanguages } from '../shared';
 import { syntaxLanguage } from './syntax';
 import { viewOf } from './view';
@@ -94,52 +94,41 @@ const markdownKeys = keymap.of([{
   },
 }]);
 
-const markdownViews = new WeakSet<EditorView>();
+const markdownViews = new Set<EditorView>();
 const markdownView = ViewPlugin.define(view => {
   markdownViews.add(view);
   return { destroy: () => { markdownViews.delete(view); } };
 });
 
-// Vim opens a line with o/O through this command; continue a Markdown list/quote marker there as Enter does.
-const nativeNewline = CodeMirror.commands.newlineAndIndent;
-CodeMirror.commands.newlineAndIndent = (cm) => {
+// Vim's o/O action is not exported for delegation, so mirror its cursor handling and add the Markdown marker.
+// actionArgs comes straight from the keymap, so it stays correct through dot, count, and macro replay alike.
+Vim.defineAction('newLineAndEnterInsertMode', function (this: { enterInsertMode: ActionFn }, cm, actionArgs, vim) {
+  vim.insertMode = true;
   const view = viewOf(cm);
-  const vim = (cm as CodeMirrorV).state.vim;
-  const open = vim?.lastEditActionCommand;
-  if (view && markdownViews.has(view) && vim?.insertMode && open?.action === 'newLineAndEnterInsertMode') {
-    const after = open.actionArgs?.after ?? true;
-    const cursor = cm.getCursor();
-    const source = view.state.doc.line((after ? cursor.line : cursor.line + 1) + 1);
-    const cont = canInsertMarkup(view.state, source.from) && continuation(source, after);
-    if (cont) {
-      cm.replaceRange(`\n${cont.next}`, cursor);
-      cm.setCursor(cursor.line + 1, cont.next.length);
-      return;
-    }
+  const markdown = view && markdownViews.has(view) ? view : undefined;
+  const after = actionArgs.after!;
+  const cursor = cm.getCursor();
+  const source = markdown?.state.doc.line(cursor.line + 1);
+  const cont = markdown && source && canInsertMarkup(markdown.state, source.from) ? continuation(source, after) : undefined;
+  const beforeStart = cursor.line === cm.firstLine() && !after;
+  if (cont && beforeStart) {
+    cm.replaceRange(`${cont.next}\n`, { line: cm.firstLine(), ch: 0 });
+    cm.setCursor(cm.firstLine(), cont.next.length);
+  } else if (cont && after) {
+    cm.replaceRange(`\n${cont.next}`, { line: cursor.line, ch: cm.getLine(cursor.line).length });
+    cm.setCursor(cursor.line + 1, cont.next.length);
+  } else if (cont) {
+    cm.replaceRange(`${cont.next}\n`, { line: cursor.line, ch: 0 });
+    cm.setCursor(cursor.line, cont.next.length);
+  } else if (beforeStart) {
+    cm.replaceRange('\n', { line: cm.firstLine(), ch: 0 });
+    cm.setCursor(cm.firstLine(), 0);
+  } else {
+    const line = after ? cursor.line : cursor.line - 1;
+    cm.setCursor({ line, ch: cm.getLine(line).length });
+    CodeMirror.commands.newlineAndIndent(cm);
   }
-  nativeNewline(cm);
-};
-
-// O on the first line opens before the document start, where Vim inserts a bare newline at 0 itself and
-// then sets the caret to 0, bypassing the command above. Prepend the source line's marker to that newline;
-// the caret redirect rides on the selection-only dispatch Vim makes immediately afterwards.
-let firstLineMarker = 0;
-const openFirstLine = EditorState.transactionFilter.of(tr => {
-  if (firstLineMarker) {
-    const len = firstLineMarker;
-    firstLineMarker = 0;
-    return !tr.docChanged && tr.selection?.main.empty && tr.selection.main.head === 0 ? { selection: { anchor: len } } : tr;
-  }
-  const event = tr.annotation(Transaction.userEvent);
-  if (!tr.docChanged || (event !== 'input.type.compose' && event !== 'input.type.compose.start')) return tr;
-  let single = false, count = 0;
-  tr.changes.iterChanges((from, to, _fromB, _toB, insert) => { count++; single = from === 0 && to === 0 && insert.toString() === '\n'; });
-  if (count !== 1 || !single) return tr;
-  const source = tr.startState.doc.line(1);
-  const cont = canInsertMarkup(tr.startState, source.from) && continuation(source, false);
-  if (!cont) return tr;
-  firstLineMarker = cont.next.length;
-  return { changes: { from: 0, insert: `${cont.next}\n` }, selection: { anchor: cont.next.length }, userEvent: event, scrollIntoView: tr.scrollIntoView };
+  this.enterInsertMode(cm, { repeat: actionArgs.repeat }, vim);
 });
 
 function editingFor(id: string, { comment, indentAfter }: SyntaxLanguage) {
@@ -166,7 +155,7 @@ function editingFor(id: string, { comment, indentAfter }: SyntaxLanguage) {
     view.dispatch({ changes: { from, insert: `>${closing}` }, selection: { anchor: from + 1 }, userEvent: 'input.type' });
     return true;
   }));
-  if (id === 'markdown') extra.push(embeddedRegions, markdownKeys, markdownView, openFirstLine);
+  if (id === 'markdown') extra.push(embeddedRegions, markdownKeys, markdownView);
   return extra;
 }
 
