@@ -104,8 +104,8 @@ export function Overlay({ className, role, label, at, onClose, children }: {
   </>;
 }
 
-export function Navigation({ context, file, navigate, back, forward, openSearch, dirty, dirtyFailed, markdown, preview, togglePreview, refresh, lsp, menu, refreshTitle, address }: PageProps & {
-  dirty: boolean; dirtyFailed?: boolean; markdown?: boolean; preview?: boolean; togglePreview?: () => void; refresh: () => void;
+export function Navigation({ context, file, navigate, back, forward, openSearch, dirty, dirtyFailed, markdown, preview, togglePreview, wrap, toggleWrap, refresh, lsp, menu, refreshTitle, address }: PageProps & {
+  dirty: boolean; dirtyFailed?: boolean; markdown?: boolean; preview?: boolean; togglePreview?: () => void; wrap?: boolean; toggleWrap?: () => void; refresh: () => void;
   lsp?: ReactNode; menu?: ReactNode; refreshTitle?: string; address?: string;
 }) {
   const previewButton = useRef<HTMLButtonElement>(null);
@@ -151,6 +151,10 @@ export function Navigation({ context, file, navigate, back, forward, openSearch,
       </button>
       {openSearch && <button className="editor-icon" aria-label="搜索" title="搜索" onClick={openSearch}>
         <Glass />
+      </button>}
+      {toggleWrap && <button className="editor-icon" aria-label="切换长行折行" aria-pressed={wrap}
+        title={wrap ? '长行折行：开（点击取消）' : '长行折行：关（点击折行）'} onClick={toggleWrap}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12 M2 12h7 M2 8h9a2 2 0 0 1 0 4H8 m2-2-2 2 2 2" /></svg>
       </button>}
       {menu}
     </div>

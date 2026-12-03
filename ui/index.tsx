@@ -141,8 +141,10 @@ const keptShare = () => {
   const kept = Number(localStorage.getItem(widthKey));
   return kept > 0 && kept <= 1 ? kept : 1;
 };
+const wrapKey = 'editor-wrap';
+const keptWrap = () => localStorage.getItem(wrapKey) === 'true';
 
-function EditorPage({ context, file, opened, peeking, navigate, preview }: { context: UiContext; file: HistoryEntry; opened: OpenFile; peeking: boolean; navigate: Navigate; preview: boolean }) {
+function EditorPage({ context, file, opened, peeking, navigate, preview, wrap }: { context: UiContext; file: HistoryEntry; opened: OpenFile; peeking: boolean; navigate: Navigate; preview: boolean; wrap: boolean }) {
   const element = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLDivElement>(null);
   const divider = useRef<HTMLDivElement>(null);
@@ -165,6 +167,7 @@ function EditorPage({ context, file, opened, peeking, navigate, preview }: { con
   // Reconfigure the server in place to preserve editor history and in-progress input.
   const server = useMemo(() => new Compartment(), []);
   const previewComp = useMemo(() => new Compartment(), []);
+  const wrapping = useMemo(() => new Compartment(), []);
   const previewExtension = useMemo(() => preview ? markdownPreview(context, file, navigate) : [], [preview, context, key, navigate]);
   // A replacement session needs a new extension even when the file stays open.
   const link = useMemo(() => (options && services ? services.extension(options, () => opened.buffer.text!) : []), [options, session, opened]);
@@ -205,6 +208,7 @@ function EditorPage({ context, file, opened, peeking, navigate, preview }: { con
           opened.history,
           modeFor(context, file.path),
           server.of(link),
+          wrapping.of(wrap ? EditorView.lineWrapping : []),
           previewComp.of(previewExtension),
           EditorView.updateListener.of((update) => {
             if (update.selectionSet || update.docChanged) Object.assign(shown.current, cursorPosition(update.state));
@@ -254,6 +258,10 @@ function EditorPage({ context, file, opened, peeking, navigate, preview }: { con
     const view = control.current;
     if (view && previewComp.get(view.state) !== previewExtension) view.dispatch({ effects: previewComp.reconfigure(previewExtension) });
   }, [previewComp, previewExtension]);
+  useEffect(() => {
+    const view = control.current;
+    if (view && (wrapping.get(view.state) === EditorView.lineWrapping) !== wrap) view.dispatch({ effects: wrapping.reconfigure(wrap ? EditorView.lineWrapping : []) });
+  }, [wrapping, wrap]);
   useEffect(() => {
     const view = control.current;
     if (view) return restorePosition(view, view.scrollDOM, file, 0);
@@ -397,6 +405,12 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
   const markdown = useSyncExternalStore(subscribeModes, () => languageOf(file.path)) === 'markdown';
   const [previewEnabled, setPreviewEnabled] = useState(true);
   const preview = markdown && previewEnabled;
+  const [wrap, setWrap] = useState(keptWrap);
+  const toggleWrap = () => {
+    const next = !wrap;
+    localStorage.setItem(wrapKey, String(next));
+    setWrap(next);
+  };
 
   const key = fileKey(file);
   useLayoutEffect(() => {
@@ -410,12 +424,12 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
   }, [readSettled, key, onRead]);
   return <section className="editor" aria-label="编辑器">
     <Navigation context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} dirty={buffer?.dirty ?? false} dirtyFailed={buffer?.writeFailed ?? false}
-      markdown={markdown} preview={preview} togglePreview={() => setPreviewEnabled(on => !on)}
+      markdown={markdown} preview={preview} togglePreview={() => setPreviewEnabled(on => !on)} wrap={wrap} toggleWrap={toggleWrap}
       refresh={() => buffer?.read()} lsp={<LspStatus file={file} />} />
     <div className="editor-main">
       {buffer?.error && !buffer.writeFailed && buffer.text !== undefined && <div className="file-message" role="status">读取失败，点击刷新重试</div>}
       {opened && opened.buffer.text !== undefined
-        ? <EditorPage context={context} file={file} opened={opened} peeking={peeking} navigate={navigate} preview={preview} />
+        ? <EditorPage context={context} file={file} opened={opened} peeking={peeking} navigate={navigate} preview={preview} wrap={wrap} />
         : <div className="file-message">{buffer?.error ? '读取失败，点击刷新重试' : '正在读取…'}</div>}
     </div>
   </section>;
