@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { workspaceAlias, type MachineConnection, type FileChanges } from '@lengmoxxl/sdk';
 import type { MainContext } from '@lengmoxxl/sdk/channel';
-import { fileKey, type FileClick, type ImageBytes } from '../shared';
+import { fileKey, type FileClick, type ImageBytes, type ReadResult } from '../shared';
 import type { machineAccess } from './machines';
 
 // SDK writes rename a staging file over the destination. Reads and watches follow the same link chain.
@@ -98,18 +98,19 @@ async function watchFile(connection: MachineConnection, path: string, listen: Li
 
 export function registerFiles(context: MainContext, { withConnection }: ReturnType<typeof machineAccess>, signal: AbortSignal) {
   const handlers = [
-    context.ui.handle('read', ({ machine, path }: { machine: FileClick['machine']; path: string }) =>
+    context.ui.handle('read', ({ machine, path }: { machine: FileClick['machine']; path: string }): Promise<ReadResult> =>
       withConnection(machine, async (connection) => {
         const bytes = await connection.fs.readFile(path).catch(async (error: Error) => {
-          if (await connection.fs.stat(path) === null) return { missing: error.message };
-          throw error;
+          // Only a stat that answers null means the file is gone; one that fails says nothing about it.
+          if (await connection.fs.stat(path).then((stat) => stat === null, () => false)) return { missing: true } as const;
+          return { reason: `读取失败：${error.message}` };
         });
-        if ('missing' in bytes) return bytes;
+        if ('missing' in bytes || 'reason' in bytes) return bytes;
         let text: string;
         try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); }
-        catch { throw new Error('暂不支持二进制或非 UTF-8 文件'); }
-        if (/[\x00-\x08\x0b\x0e-\x1f]/.test(text)) throw new Error('暂不支持二进制文件');
-        return text;
+        catch { return { notText: '暂不支持二进制或非 UTF-8 文件' }; }
+        if (/[\x00-\x08\x0b\x0e-\x1f]/.test(text)) return { notText: '暂不支持二进制文件' };
+        return { text };
       })),
     context.ui.handle('resolve', ({ machine, path, workspaceId, base }: { machine: FileClick['machine']; path?: string; workspaceId?: string; base?: string }) =>
       withConnection(machine, async (connection) => {
@@ -136,7 +137,12 @@ export function registerFiles(context: MainContext, { withConnection }: ReturnTy
       return { mime, data: Buffer.from(bytes).toString('base64') };
     })));
   handlers.push(context.ui.handle('write', ({ machine, path, text }: { machine: FileClick['machine']; path: string; text: string }) =>
-    withConnection(machine, async connection => connection.fs.writeFile(await fileDestination(connection, path), Buffer.from(text, 'utf8')))));
+    withConnection(machine, async connection => {
+      const destination = await fileDestination(connection, path);
+      // A save writes a file that is there; it never brings one back.
+      if (await connection.fs.stat(destination) === null) throw new Error('文件不存在');
+      return connection.fs.writeFile(destination, Buffer.from(text, 'utf8'));
+    })));
 
   type Subscription = { listeners: Set<(event: FileChanges) => void>; ready: Promise<() => void> };
   const subscriptions = new Map<string, Subscription>();

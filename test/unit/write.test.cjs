@@ -14,6 +14,7 @@ test('a write request carries the text as UTF-8 bytes, and releases connections'
       return {
         subprocess: { async exec() { return { code: 1 }; } },
         fs: {
+          async stat(path) { return path === '/work/gone.ts' ? null : { isDirectory: false }; },
           async writeFile(path, bytes) {
             if (path === '/work/refused.ts') throw new Error('Permission denied (os error 13)');
             written.push([path, Buffer.from(bytes)]);
@@ -28,7 +29,10 @@ test('a write request carries the text as UTF-8 bytes, and releases connections'
     await write({ machine, path: '/work/说明.md', text: '# 标题\nbody\n' });
     assert.deepEqual(written, [['/work/说明.md', Buffer.from('# 标题\nbody\n', 'utf8')]]);
     await assert.rejects(write({ machine, path: '/work/refused.ts', text: 'x' }), /Permission denied/);
-    assert.equal(disconnected, 2);
+    // A save needs the file to be there: a path without one is refused, and nothing is written.
+    await assert.rejects(write({ machine, path: '/work/gone.ts', text: 'x' }), /文件不存在/);
+    assert.deepEqual(written, [['/work/说明.md', Buffer.from('# 标题\nbody\n', 'utf8')]]);
+    assert.equal(disconnected, 3);
   } finally {
     await dispose();
   }

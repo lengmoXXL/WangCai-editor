@@ -21,6 +21,8 @@ export type SearchHit = { path: string; line: number; column: number; text: stri
 // Local images cross the same JSON channel.
 export type ImageBytes = { mime: string; data: string };
 
+// What reading a file ends in: its text, a file that is not there, or why it cannot be shown.
+export type ReadResult = { text: string } | { missing: true } | { reason: string } | { notText: string };
 export type SyntaxGrammar = {
   wasm: string;
   queries?: string[];

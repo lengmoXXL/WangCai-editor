@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { chmodSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } = require('node:fs');
+const { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { backButton, clickFile, codeContent, codeShowing, dirtyMark, drawnLines, lists, machine, notification, openEditorWorkspace, refreshButton, selectionMarks, showAfter, showFile, shownPanel, showWritten, typeInto } = require('./editor-ui.cjs');
 const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
@@ -123,17 +123,25 @@ test('changes that do not overlap are kept from both sides and written back', { 
 }));
 
 test('a failed refresh retains the editor and a later insertion maps its cursor and undo', { timeout: 120000 }, () => withWindow('wangcai-editor-read-recovery', lists, async ({ home, page, errors }) => {
-  const file = join(home, 'recover.txt');
+  const directory = join(home, 'recover');
+  mkdirSync(directory);
+  const file = join(directory, 'recover.txt');
   const panel = shownPanel(page);
   await showWritten(page, file, 'first\nsecond\nlast\n', 'second');
   await page.keyboard.type('j');
   await typeInto(page, 'X');
   await until(() => readFileSync(file, 'utf8') === 'first\nXsecond\nlast\n');
-  renameSync(file, file + '.away');
+  // A file that is there but cannot be read keeps its text on the page, so what comes back merges with what it holds.
   const refresh = () => refreshButton(panel).evaluate(button => button.click());
-  await refresh();
-  await notification(page, 'error').first().waitFor();
-  assert.equal(await codeContent(panel).evaluate(el => el === document.activeElement), true);
+  chmodSync(directory, 0o000);
+  try {
+    await refresh();
+    await notification(page, 'error').filter({ hasText: /读取失败：Permission denied/ }).waitFor();
+    assert.equal(await panel.locator('.file-message').count(), 0);
+    assert.equal(await codeContent(panel).evaluate(el => el === document.activeElement), true);
+  } finally {
+    chmodSync(directory, 0o755);
+  }
   writeFileSync(file, 'external\nfirst\nXsecond\nlast\n');
   await refresh();
   await codeShowing(panel, 'external').waitFor();
@@ -155,14 +163,15 @@ test('a file that cannot be read says so instead of reading forever, and refresh
   try {
     await clickFile(page, { type: 'file', machine, path: file });
     // No read is in progress and nothing retries on its own: the page must not keep saying 正在读取….
-    await panel.getByText('读取失败，点击刷新重试', { exact: true }).waitFor();
-    await notification(page, 'error').first().waitFor();
+    // No read is in progress and nothing retries on its own: the page stays empty and the reason is a card.
+    await notification(page, 'error').filter({ hasText: /读取失败：Permission denied/ }).waitFor();
+    assert.equal(await panel.locator('.file-message').count(), 0);
   } finally {
     chmodSync(directory, 0o755);
   }
   await refreshButton(panel).click();
   await codeShowing(panel, 'behind the fence').waitFor();
-  await panel.getByText('读取失败，点击刷新重试', { exact: true }).waitFor({ state: 'detached' });
+  assert.equal(await panel.locator('.file-message').count(), 0);
   assert.deepEqual(errors, []);
 }));
 
@@ -242,6 +251,11 @@ test('a failed write says why on a card, and :w tries again until it succeeds', 
     await writeWithEx(page);
     await failure().waitFor();
     assert.equal(readFileSync(file, 'utf8'), keptBody);
+    // A read that fails is still said in a card, over the text the failed write left behind.
+    chmodSync(directory, 0o000);
+    await refreshButton(shownPanel(page)).evaluate((button) => button.click());
+    await notification(page, 'error').filter({ hasText: /读取失败：Permission denied/ }).waitFor();
+    assert.equal(await shownPanel(page).locator('.file-message').count(), 0);
   } finally {
     chmodSync(directory, 0o755);
   }

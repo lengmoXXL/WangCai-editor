@@ -29,8 +29,11 @@ test('a file link opens as its text, and a path that cannot be read says so', { 
   // A page is a file like any other here: its own text is what is drawn.
   await showFile(shownPanel(page), markdown, markdownLine);
   await page.screenshot({ path: 'test/output/screenshots/editor-text.png' });
+  // A file the editor cannot show as text says why in its page; only a path that cannot be opened is a card.
+  // A file the editor cannot show as text says why in a card; its page stays empty.
   await goToPath(shownPanel(page), binary);
-  await notification(page, 'error').filter({ hasText: '暂不支持二进制' }).waitFor();
+  await notification(page, 'error').filter({ hasText: '暂不支持二进制或非 UTF-8 文件' }).waitFor();
+  assert.equal(await shownPanel(page).locator('.file-message').count(), 0);
   await goToPath(shownPanel(page), join(home, 'missing.ts'));
   await notification(page, 'error').filter({ hasText: '路径不存在' }).waitFor();
   assert.deepEqual(errors, []);

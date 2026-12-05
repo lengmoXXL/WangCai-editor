@@ -18,7 +18,9 @@ const reporting = () => {
   const logger = { info() {}, warn() {}, error() {} };
   return { log: { ...logger, file: () => logger }, notify: { info() {}, warn() {}, error() {} } };
 };
-const buffersWithIO = request => fileBuffers({ ...reporting(), ui: {
+// The same, with the cards a buffer raises kept for a test to read.
+const notifying = (errors) => ({ ...reporting(), notify: { info() {}, warn() {}, error(message) { errors.push(message); } } });
+const buffersWithIO = (request, reported = reporting()) => fileBuffers({ ...reported, ui: {
   async request(method, params) { if (method !== 'watch') return request(method, params); },
   subscribe() { return () => {}; },
 } });
@@ -36,7 +38,7 @@ for (const reply of ['received', 'lost']) test(`an undo survives a write whose a
   let disk = 'A';
   const writes = [];
   const open = buffersWithIO(async (method, params) => {
-    if (method === 'read') return disk;
+    if (method === 'read') return { text: disk };
     assert.equal(method, 'write');
     writes.push(params.text);
     disk = params.text;
@@ -69,7 +71,7 @@ for (const reply of ['received', 'lost']) test(`an undo survives a write whose a
 test('edits from stale views preserve the original positions in repeated text', async () => {
   let disk = 'aaa';
   const open = buffersWithIO(async (method, params) => {
-    if (method === 'read') return disk;
+    if (method === 'read') return { text: disk };
     disk = params.text;
   });
   const file = { type: 'file', machine: { id: 'local' }, path: '/note' };
@@ -87,7 +89,7 @@ test('edits from stale views preserve the original positions in repeated text', 
 test('deleting a repeated line keeps the surviving line ending', async () => {
   let disk = 'a\r\na\nb\r';
   const open = buffersWithIO(async (method, params) => {
-    if (method === 'read') return disk;
+    if (method === 'read') return { text: disk };
     disk = params.text;
   });
   const opened = open({ type: 'file', machine: { id: 'local' }, path: '/note' }, () => {});
@@ -102,7 +104,7 @@ test('one grouped undo restores both delimiters across a peer insertion', async 
   const original = '\r\n\nx\rz\n';
   let disk = original;
   const open = buffersWithIO(async (method, params) => {
-    if (method === 'read') return disk;
+    if (method === 'read') return { text: disk };
     disk = params.text;
   });
   const file = { type: 'file', machine: { id: 'local' }, path: '/note' };
@@ -127,7 +129,7 @@ test('one grouped undo restores both delimiters across a peer insertion', async 
 test('deleting a line between CR and LF preserves the empty line on reopening', async () => {
   let disk = 'a\rx\r\n\nb';
   const request = async (method, params) => {
-    if (method === 'read') return disk;
+    if (method === 'read') return { text: disk };
     disk = params.text;
   };
   const file = { type: 'file', machine: { id: 'local' }, path: '/note' };
@@ -155,7 +157,7 @@ test('deleting either copy of a mixed-ending line survives an unrelated disk edi
   ]) {
     let disk = initial;
     const open = buffersWithIO(async (method, params) => {
-      if (method === 'read') return disk;
+      if (method === 'read') return { text: disk };
       disk = params.text;
     });
     const opened = open({ type: 'file', machine: { id: 'local' }, path: '/note' }, () => {});
@@ -179,7 +181,7 @@ test('deleting either copy of a mixed-ending line survives an unrelated disk edi
 for (const failed of [false, true]) test(`a deleted duplicate conflicts with the same disk line ${failed ? 'after a failed write' : 'before autosave'}`, async () => {
   let disk = 'a\r\na\nb\r\n', fail = failed;
   const open = buffersWithIO(async (method, params) => {
-    if (method === 'read') return disk;
+    if (method === 'read') return { text: disk };
     if (fail) throw new Error('offline');
     disk = params.text;
   });
@@ -214,7 +216,7 @@ test('a multiline paste preserves the UTF-8 BOM and merges each changed line sep
       host: { dataDirectory: __dirname },
       ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
       async connect() { return { disconnect() {}, subprocess: { async exec() { return { code: 1 }; } }, fs: {
-        async readFile() { return bytes; }, async writeFile(_path, data) { bytes = Buffer.from(data); },
+        async readFile() { return bytes; }, async stat() { return { isDirectory: false }; }, async writeFile(_path, data) { bytes = Buffer.from(data); },
       } }; },
     });
     try {
@@ -232,7 +234,7 @@ test('a multiline paste preserves the UTF-8 BOM and merges each changed line sep
 });
 
 test('an active file leaves room in the cache for fifty idle files', async () => {
-  const open = buffersWithIO(async (_name, file) => file.path);
+  const open = buffersWithIO(async (_name, file) => ({ text: file.path }));
   const attach = (i) => open({ type: 'file', machine: { id: 'local' }, path: `/${i}` }, () => {});
   for (let i = 0; i < 50; i++) await attach(i).close();
   const active = attach(49);
@@ -254,7 +256,7 @@ test('disk changes retain the physical identity of each repeated line', async ()
   ]) {
     let disk = first;
     const open = buffersWithIO(async (method, params) => {
-      if (method === 'read') return disk;
+      if (method === 'read') return { text: disk };
       disk = params.text;
     });
     const opened = open({ type: 'file', machine: { id: 'local' }, path: '/note' }, () => {});
@@ -278,7 +280,7 @@ for (const [scenario, original, saved, external, undone] of [
 ]) test(`undo restores the bytes of ${scenario} after a clean reread`, async () => {
   let disk = original;
   const open = buffersWithIO(async (method, params) => {
-    if (method === 'read') return disk;
+    if (method === 'read') return { text: disk };
     disk = params.text;
   });
   const file = { type: 'file', machine: { id: 'local' }, path: '/note' };
@@ -300,7 +302,7 @@ for (const [scenario, original, saved, external, undone] of [
 test('an unsaved separator-only undo survives successive disk changes', async () => {
   let disk = 'a\r\na\nb\rc';
   const open = buffersWithIO(async (method, params) => {
-    if (method === 'read') return disk;
+    if (method === 'read') return { text: disk };
     disk = params.text;
   });
   const file = { type: 'file', machine: { id: 'local' }, path: '/note' };
@@ -330,7 +332,7 @@ for (const [scenario, original, from, committed, external, expected] of [
 ]) test(`a retry preserves both edits when a deletion is ${scenario}`, async () => {
   let disk = original, lost = true;
   const open = buffersWithIO(async (method, params) => {
-    if (method === 'read') return disk;
+    if (method === 'read') return { text: disk };
     if (committed || !lost) disk = params.text;
     if (lost) throw new Error('lost acknowledgement');
   });
@@ -352,7 +354,7 @@ test('a reread agreeing with the latest edit needs no write after an earlier fai
   let disk = 'A';
   const writes = [];
   const open = buffersWithIO(async (method, params) => {
-    if (method === 'read') return disk;
+    if (method === 'read') return { text: disk };
     writes.push(params.text);
     throw new Error('write failed');
   });
@@ -376,7 +378,7 @@ test('a failed close keeps the edits until a later open can save them', async ()
   const open = buffersWithIO(async (method, { path, text }) => {
     if (method === 'read') {
       if (!readable) throw new Error('offline');
-      return disk.get(path) ?? 'first\nmiddle\nlast';
+      return { text: disk.get(path) ?? 'first\nmiddle\nlast' };
     }
     assert.equal(method, 'write');
     if (!writable) throw new Error('read-only');
@@ -405,7 +407,7 @@ test('a failed close keeps the edits until a later open can save them', async ()
   disk.set(file.path, 'external\nmiddle\nlast');
   const offline = open(file, () => {});
   await offline.close();
-  assert.equal(offline.buffer.error, 'offline');
+  assert.equal(offline.buffer.error, '读取失败：offline');
   assert.equal(disk.get(file.path), 'external\nmiddle\nlast');
 
   readable = true;
@@ -422,7 +424,7 @@ for (const [trigger, failed] of [['autosave', false], ['close', false], ['autosa
   let disk = 'first\nlast', offline = false;
   const open = buffersWithIO(async (method, params) => {
     if (offline) throw new Error('offline');
-    if (method === 'read') return disk;
+    if (method === 'read') return { text: disk };
     disk = params.text;
   });
   const opened = open({ type: 'file', machine: { id: 'local' }, path: '/note' }, () => {});
@@ -430,7 +432,7 @@ for (const [trigger, failed] of [['autosave', false], ['close', false], ['autosa
   if (failed) {
     offline = true;
     await opened.buffer.read();
-    assert.equal(opened.buffer.error, 'offline');
+    assert.equal(opened.buffer.error, '读取失败：offline');
   }
   const state = EditorState.create({ doc: opened.buffer.text });
   opened.edit(state.update({ changes: { from: 0, to: 5, insert: 'LOCAL' } }));
@@ -453,7 +455,7 @@ test('a read merges CRLF edits and a queued save waits for the latest keystroke'
   const writes = [];
   let delayRead = false;
   const open = buffersWithIO(async (method, params) => {
-    if (method === 'read') return delayRead ? pendingRead.promise : 'a\r\nb\r\nc\r\n';
+    if (method === 'read') return delayRead ? pendingRead.promise : { text: 'a\r\nb\r\nc\r\n' };
     writes.push(params.text);
     saved.resolve();
   });
@@ -473,7 +475,7 @@ test('a read merges CRLF edits and a queued save waits for the latest keystroke'
   edit(opened, 'A\nb\nc\n');
   t.mock.timers.tick(550);
   edit(opened, 'AA\nb\nc\n');
-  pendingRead.resolve('a\r\nb\r\nC\r\n');
+  pendingRead.resolve({ text: 'a\r\nb\r\nC\r\n' });
   await read;
   assert.equal(buffer.text, 'AA\nb\nC\n');
   t.mock.timers.tick(499);
@@ -485,10 +487,10 @@ test('a read merges CRLF edits and a queued save waits for the latest keystroke'
   await close();
 });
 
-for (const trigger of ['autosave', 'close']) test(`${trigger} recreates a removed dirty file only after confirming its absence`, async t => {
+for (const trigger of ['autosave', 'close']) test(`${trigger} leaves a removed dirty file unwritten and keeps its edits`, async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const file = { type: 'file', machine: { id: 'local' }, path: '/work/note' };
-  const handlers = new Map(), writes = [];
+  const handlers = new Map(), writes = [], errors = [];
   let disk = '\uFEFFA\r\nB', readable = true;
   const dispose = activate({
     host: { config: {}, dataDirectory: __dirname },
@@ -500,28 +502,36 @@ for (const trigger of ['autosave', 'close']) test(`${trigger} recreates a remove
     } }; },
   });
   try {
-    const open = buffersWithIO((name, data) => handlers.get(name)(data));
+    const open = buffersWithIO((name, data) => handlers.get(name)(data), notifying(errors));
     let view = open(file, () => {});
     await view.buffer.read();
     edit(view, 'X\nB');
     readable = false;
     t.mock.timers.tick(500);
     await new Promise(setImmediate);
-    assert.equal(view.buffer.error, 'cannot read');
+    assert.equal(view.buffer.error, '读取失败：cannot read');
     assert.deepEqual(writes, []);
     edit(view, 'X\nY');
     disk = null;
     if (trigger === 'autosave') { t.mock.timers.tick(500); await new Promise(setImmediate); }
     else await view.close();
+    // A save needs the file to be there, so the edits wait in the buffer and nothing reaches the disk.
+    assert.deepEqual(writes, []);
+    assert.equal(view.buffer.dirty, true);
+    assert.equal(view.buffer.text, 'X\nY');
+    assert.equal(view.buffer.error, '文件不存在');
+    // The host says the same to anyone who asks it to write a file that is not there.
+    await assert.rejects(handlers.get('write')({ machine: file.machine, path: file.path, text: 'X\nY' }), /文件不存在/);
+    assert.deepEqual(writes, []);
+    readable = true;
+    disk = '\uFEFFA\r\nB';
+    if (trigger === 'close') view = open(file, () => {});
+    await view.buffer.read();
     assert.deepEqual(writes, ['\uFEFFX\r\nY']);
     assert.equal(view.buffer.dirty, false);
     assert.equal(view.buffer.error, '');
-    if (trigger === 'close') view = open(file, () => {});
-    disk = null;
-    await view.buffer.read();
-    assert.equal(view.buffer.error, 'cannot read');
+    assert.deepEqual(errors, ['读取失败：cannot read', '文件不存在']);
     await view.close();
-    assert.equal(disk, null);
   } finally { await dispose(); }
 });
 
@@ -530,20 +540,42 @@ test('a retry reports its latest failure', async () => {
   const open = buffersWithIO(async method => {
     if (method === 'write') throw new Error('Permission denied');
     if (!connected) throw new Error('Machine is not connected');
-    return 'old';
+    return { text: 'old' };
   });
   const opened = open({ type: 'file', machine: { id: 'local' }, path: '/note' }, () => {});
   await opened.buffer.read();
   edit(opened, 'new');
   await opened.buffer.flush();
-  assert.equal(opened.buffer.error, 'Permission denied');
+  // A failed write is the header's mark and a card; the page line stays for what it cannot read.
+  assert.equal(opened.buffer.writeFailed, true);
+  assert.equal(opened.buffer.error, '');
   connected = false;
   await opened.buffer.flush();
   assert.ok(opened.buffer.dirty);
-  assert.equal(opened.buffer.error, 'Machine is not connected');
+  assert.equal(opened.buffer.error, '读取失败：Machine is not connected');
   await opened.close();
 });
 
+test('a reason is notified once until a read succeeds', async () => {
+  const errors = [];
+  let failure = 'offline';
+  const open = buffersWithIO(async method => {
+    if (method === 'read') { if (failure) throw new Error(failure); return { text: 'old' }; }
+  }, notifying(errors));
+  const opened = open({ type: 'file', machine: { id: 'local' }, path: '/note' }, () => {});
+  await opened.buffer.read();
+  await opened.buffer.read();
+  assert.deepEqual(errors, ['读取失败：offline']);
+  failure = 'permission denied';
+  await opened.buffer.read();
+  assert.deepEqual(errors, ['读取失败：offline', '读取失败：permission denied']);
+  failure = '';
+  await opened.buffer.read();
+  failure = 'offline';
+  await opened.buffer.read();
+  assert.deepEqual(errors, ['读取失败：offline', '读取失败：permission denied', '读取失败：offline']);
+  await opened.close();
+});
 for (const initial of ['before', null]) test(`a watch installed after reading a ${initial === null ? 'missing' : 'present'} file picks up intervening edits`, async () => {
   const ready = Promise.withResolvers();
   let disk = initial, reads = 0, watches = 0;
@@ -551,13 +583,13 @@ for (const initial of ['before', null]) test(`a watch installed after reading a 
     subscribe() { return () => {}; },
     async request(method, params) {
       if (method === 'watch' && params.active) { watches++; await ready.promise; }
-      if (method === 'read') { reads++; return disk ?? { missing: 'not found' }; }
+      if (method === 'read') { reads++; return disk === null ? { missing: true } : { text: disk }; }
     },
   } });
   const file = { type: 'file', machine: { id: 'local' }, path: '/work/note' };
   const loaded = Promise.withResolvers(), updated = Promise.withResolvers();
   const view = open(file, () => {
-    if (view.buffer.text === 'before' || view.buffer.error === 'not found') loaded.resolve();
+    if (view.buffer.text === 'before' || view.buffer.error === '文件不存在') loaded.resolve();
     if (view.buffer.text === 'during registration') updated.resolve();
   });
   await loaded.promise;

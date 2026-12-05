@@ -1,8 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdirSync, renameSync, symlinkSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { clickFile, codeShowing, editorTab, lists, machine, notification, openEditorWorkspace, refreshButton, shownPanel, shows, showWritten, workspaceTabs } = require('./editor-ui.cjs');
+const { clickFile, codeShowing, codeSurface, editorTab, lists, machine, notification, openEditorWorkspace, refreshButton, shownPanel, shows, showWritten, workspaceTabs } = require('./editor-ui.cjs');
 const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
 
 // The file both cases open, and the text it is opened with.
@@ -21,12 +21,72 @@ test('an open file shows what it holds now', { timeout: 180000 }, () => withWind
   assert.deepEqual(errors, []);
 }));
 
+test('a file deleted while it is open leaves an empty page and one card, and writing it again brings it back', { timeout: 180000 }, () => withWindow('wangcai-editor-watch-removed', lists, async ({ home, page, errors }) => {
+  const code = join(home, sampleFile);
+  const secondWord = 'CODE_SECOND';
+  const secondBody = `const second = "${secondWord}";\n`;
+  await showWritten(page, code, firstBody, firstWord);
+  const panel = shownPanel(page);
+  const said = () => notification(page, 'error').filter({ hasText: '文件不存在' });
+  await until(() => said().isVisible(), { act: () => rmSync(code) });
+  // The text it held is gone with it, and the page says nothing itself.
+  assert.equal(await codeSurface(panel).count(), 0);
+  assert.equal(await panel.locator('.file-message').count(), 0);
+  assert.equal(await said().count(), 1);
+  await until(() => codeShowing(panel, secondWord).isVisible(), { act: () => writeFileSync(code, secondBody) });
+  assert.deepEqual(errors, []);
+}));
+
+test('a file deleted while it has unsaved edits stays unwritten until the file exists again', { timeout: 180000 }, () => withWindow('wangcai-editor-watch-removed-dirty', lists, async ({ home, page, errors }) => {
+  const code = join(home, sampleFile);
+  await showWritten(page, code, firstBody, firstWord);
+  const panel = shownPanel(page);
+  await panel.locator('.cm-content').click();
+  await page.keyboard.press('i');
+  await page.keyboard.type('EDIT');
+  await page.keyboard.press('Escape');
+  rmSync(code);
+  await notification(page, 'error').filter({ hasText: '文件不存在' }).waitFor();
+  // A save needs the file, so the edits wait on the page and nothing is put back on disk.
+  await page.waitForTimeout(1500);
+  assert.equal(existsSync(code), false);
+  await codeShowing(panel, 'EDIT').waitFor();
+  writeFileSync(code, firstBody);
+  await until(() => readFileSync(code, 'utf8').includes('EDIT'));
+  assert.deepEqual(errors, []);
+}));
+
+test('a file that stops being text says why in a card, and keeps only the edits still unsaved', { timeout: 180000 }, () => withWindow('wangcai-editor-watch-binary', lists, async ({ home, page, errors }) => {
+  const code = join(home, sampleFile);
+  await showWritten(page, code, firstBody, firstWord);
+  const panel = shownPanel(page);
+  const binary = () => writeFileSync(code, Buffer.from([0, 1, 255, 2]));
+  const reason = () => notification(page, 'error').filter({ hasText: '暂不支持二进制或非 UTF-8 文件' });
+  await until(() => reason().isVisible(), { act: binary });
+  // What the file holds cannot be text, so the text it held goes with it.
+  assert.equal(await codeSurface(panel).count(), 0);
+  assert.equal(await panel.locator('.file-message').count(), 0);
+  writeFileSync(code, firstBody);
+  await codeShowing(panel, firstWord).waitFor();
+  await panel.locator('.cm-content').click();
+  await page.keyboard.press('i');
+  await page.keyboard.type('edited');
+  await page.keyboard.press('Escape');
+  binary();
+  // Edits that are still unsaved stay where they are.
+  await reason().waitFor();
+  await codeShowing(panel, 'edited').waitFor();
+  assert.equal(await panel.locator('.file-message').count(), 0);
+  assert.deepEqual(errors, []);
+}));
+
 test('refreshing a newly created file restores its watch', { timeout: 90000 }, () => withWindow('wangcai-editor-watch-created', lists, async ({ home, page, errors }) => {
   const path = join(home, 'created.txt');
   await openEditorWorkspace(page);
   await clickFile(page, { type: 'file', machine, path });
   const panel = shownPanel(page);
-  await notification(page, 'error').first().waitFor();
+  await notification(page, 'error').filter({ hasText: '文件不存在' }).waitFor();
+  assert.equal(await panel.locator('.file-message').count(), 0);
   writeFileSync(path, 'created');
   await refreshButton(panel).click();
   await codeShowing(panel, 'created').waitFor();
@@ -88,7 +148,6 @@ test('a file follows its path when an entire ancestor directory is replaced', ()
 }));
 
 test('a tab that is shown again follows the machine', { timeout: 180000 }, () => withWindow('wangcai-editor-watch-tab', lists, async ({ home, page, errors }) => {
-  // A file of its own for the second workspace, so that the first tab is hidden while the change below arrives.
   const other = join(home, 'other.ts');
   const code = join(home, sampleFile);
   const otherWord = 'OTHER';

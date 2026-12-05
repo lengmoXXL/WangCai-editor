@@ -228,7 +228,7 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
       jump: (act) => void goAt(act, lspPosition(view)),
       write: () => {
         const { buffer } = opened;
-        if (buffer.dirty && buffer.error) void buffer.flush();
+        if (buffer.dirty && (buffer.writeFailed || buffer.error)) void buffer.flush();
         else context.notify.info('文件自动写回，无需 :w');
       },
     });
@@ -429,10 +429,9 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
       markdown={markdown} preview={preview} togglePreview={() => setPreviewEnabled(on => !on)} wrap={wrap} toggleWrap={toggleWrap}
       refresh={() => buffer?.read()} lsp={<LspStatus file={file} workspace={workspace} />} />
     <div className="editor-main">
-      {buffer?.error && !buffer.writeFailed && buffer.text !== undefined && <div className="file-message" role="status">读取失败，点击刷新重试</div>}
       {opened && opened.buffer.text !== undefined
         ? <EditorPage context={context} file={file} opened={opened} peeking={peeking} navigate={navigate} preview={preview} wrap={wrap} workspace={workspace} workspaceLoading={workspaceLoading} />
-        : <div className="file-message">{buffer?.error ? '读取失败，点击刷新重试' : '正在读取…'}</div>}
+        : !readSettled && <div className="file-message">正在读取…</div>}
     </div>
   </section>;
 }

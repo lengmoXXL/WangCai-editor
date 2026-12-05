@@ -1,8 +1,11 @@
 import { invertedEffects } from '@codemirror/commands';
 import { ChangeSet, MapMode, StateEffect, StateField, Text, Transaction, type ChangeDesc, type ChangeSpec } from '@codemirror/state';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
-import { fileKey, type FileClick } from '../shared';
+import { fileKey, type FileClick, type ReadResult } from '../shared';
 import { diskChanges, mergeLines, preservesWrite } from './merge';
+
+// The host names its channel ahead of why a call failed; what a user is told is the reason alone.
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
 
 export const boundedCache = <V>(ceiling: number) => {
   const entries = new Map<string, V>();
@@ -221,15 +224,22 @@ class FileBuffer {
     for (const reader of this.readers) reader.notify();
   }
 
+  // A failure is a notification, and one reason is said once until a read succeeds.
+  private failed(reason: string) {
+    if (reason !== this.error) this.context.notify.error(reason);
+    this.error = reason;
+    this.changed();
+  }
+
   private sendChanges(changes: ChangeSet, source?: Reader) {
     for (const reader of this.readers) {
       if (reader !== source) reader.pending = reader.pending ? reader.pending.compose(changes) : changes;
     }
   }
 
-  private async write(missing = false) {
+  private async write() {
     const raw = this.raw;
-    if (this.timer !== undefined || raw === undefined || (!missing && raw === this.disk?.raw)) return;
+    if (this.timer !== undefined || raw === undefined || raw === this.disk?.raw) return;
     const saving = this.unconfirmed = { raw, edits: ChangeSet.empty(this.text!.length), written: this.disk!.edits };
     try {
       const { machine, path } = this.file;
@@ -241,9 +251,8 @@ class FileBuffer {
       this.subscription?.retry();
     } catch (error) {
       // The node may have written the bytes before its acknowledgement was lost.
-      this.error = (error as Error).message;
       this.writeFailed = true;
-      this.context.notify.error(`写回失败\n${this.error}\n解决后按 :w 重试`);
+      this.context.notify.error(`写回失败\n${reasonOf(error)}\n解决后按 :w 重试`);
     }
     this.changed();
   }
@@ -272,20 +281,17 @@ class FileBuffer {
   private async readDisk() {
     let content: string;
     try {
-      const raw = await this.context.ui.request<string | { missing: string }>('read', this.file);
-      if (typeof raw !== 'string') {
-        this.error = raw.missing;
-        this.context.notify.error(this.error);
-        this.changed();
-        if (this.dirty) await this.write(true);
+      const result = await this.context.ui.request<ReadResult>('read', this.file);
+      if (!('text' in result)) {
+        // A file that is gone, or one that will never be text, takes its page with it; edits still unsaved stay.
+        if (!('reason' in result) && !this.dirty) { this.text = undefined; this.raw = undefined; this.disk = undefined; this.bom = ''; this.endings = ['\n']; }
+        this.failed('missing' in result ? '文件不存在' : 'reason' in result ? result.reason : result.notText);
         return;
       }
-      this.bom = raw.startsWith('\uFEFF') ? '\uFEFF' : '';
-      content = raw.slice(this.bom.length);
+      this.bom = result.text.startsWith('\uFEFF') ? '\uFEFF' : '';
+      content = result.text.slice(this.bom.length);
     } catch (error) {
-      this.error = (error as Error).message;
-      this.context.notify.error(this.error);
-      this.changed();
+      this.failed(`读取失败：${reasonOf(error)}`);
       return;
     }
     this.error = '';
