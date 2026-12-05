@@ -121,11 +121,24 @@ Markdown 文件默认按实时预览打开，像 Obsidian 那样所见即所得�
 
 ## 语言服务
 
-`config.lsp` 按语言 id 配置，例如 TSX 文件使用 `typescriptreact`。每个语言可以覆盖 `command`（含参数）或 `markers`，
-其余项沿用默认值。设为 `false` 可以关闭该语言的服务。
+`config.lsp` 按语言 id 配置，例如 TSX 文件使用 `typescriptreact`。设为 `false` 可以关闭该语言的服务，其余各项见下表，
+没写的沿用默认值。
 
-服务在文件所在的机器上启动，以最近的标记文件或 `.git` 所在目录为项目根。机器、项目根、可执行文件和参数都相同时，
+服务在文件所在的机器上启动，项目根取文件所在工作区的目录（工作区就是终端所在的目录）；文件不属于任何工作区，或者和工作区
+不在同一台机器上时，才从文件所在目录往上找最近的标记文件或 `.git`。机器、项目根、可执行文件、参数和下面这些设置都相同时，
 各文件共用一个进程，例如同一项目中的 C 和 C++ 文件共用 `clangd`。
+
+| 键 | 作用 |
+| --- | --- |
+| `command` | 整条命令（含参数），覆盖默认命令 |
+| `markers` | 没有工作区时找根用的标记文件；写了 `root` 就不找 |
+| `root` | 显式的项目根，相对工作区目录（没有工作区时相对文件所在目录）或绝对路径；优先于 `markers` |
+| `env` | 追加给服务进程的环境变量 |
+| `exclude` | 不起服务的路径 glob：`*` 不跨 `/`，`**` 跨 `/`，整条绝对路径参与匹配，写到目录就包含它下面的一切 |
+| `initializationOptions` | 原样作为 `initialize` 的 `initializationOptions` 发给服务 |
+| `settings` | 服务初始化后发一次 `workspace/didChangeConfiguration` |
+| `diagnostics` | 是否显示诊断，默认 `true` |
+| `timeout` | 单次请求的时限（毫秒），默认 10000 |
 
 | 语言 id | 默认命令 | 找根的标记 |
 | --- | --- | --- |
@@ -140,7 +153,14 @@ Markdown 文件默认按实时预览打开，像 Obsidian 那样所见即所得�
 
 ```ts
 // 写在 editor 那一项的 config 里，上面那个 tabs 写法照旧。
-config: { lsp: { go: { command: ['gopls', '-remote=auto'] }, python: false } },
+config: {
+  lsp: {
+    go: { command: ['gopls', '-remote=auto'] },
+    python: false,
+    // 工具链里的标准库源码不起服务；工作区里的 Rust 项目照常。
+    rust: { exclude: ['**/lib/rustlib/src/rust'] },
+  },
+},
 ```
 
 页头的圆点是当前文件的服务：运行中、正在启动、已退出、未启动，悬停看服务名、根目录和它最后写出的错误，点一下

@@ -73,19 +73,31 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
     }
   };
 
-  const open = async ({ machine, path, language }: OpenOptions) => {
+  const excluded = (patterns: string[], path: string) => patterns.some((pattern) => new RegExp('^' + pattern
+    .replace(/[.+^$()|[\]\\?{}]/g, '\\$&')
+    .replace(/\*\*/g, '\0')
+    .replace(/\*/g, '[^/]*')
+    .replace(/\0/g, '.*') + '(?:/.*)?$').test(path));
+
+  const open = async ({ machine, path, language, workspace }: OpenOptions) => {
     const override = settings.lsp?.[language];
     if (override === false) return null;
     const builtin = languageServers[language];
     const commands = override?.command ? [override.command] : builtin?.commands;
     if (!commands) return null;
+    if (override?.exclude && excluded(override.exclude, path)) return null;
     return machines.withConnection(machine, async (connection, keep) => {
       const directory = posix.dirname(path);
-      const root = await findRoot(connection, directory, override?.markers ?? builtin?.markers ?? []);
+      // The workspace says which project a server serves; the markers settle it only for a file shown without one.
+      const root = override?.root === undefined
+        ? workspace ?? await findRoot(connection, directory, override?.markers ?? builtin?.markers ?? [])
+        : posix.resolve(workspace ?? directory, override.root);
       const located = await locate(connection, commands, root);
       if (!located) throw new Error(`未找到 ${commands.map(([program]) => program).join(' / ')}`);
       const executable = located.program.includes('/') ? posix.resolve(root, located.program) : located.program;
-      const session = `${machineKey(machine)}|${JSON.stringify([executable, ...located.args])}|${root}`;
+      // Languages can share a command; what else differs between them still needs a process of its own.
+      const shape = JSON.stringify([override?.env, override?.initializationOptions, override?.settings, override?.diagnostics, override?.timeout]);
+      const session = `${machineKey(machine)}|${JSON.stringify([executable, ...located.args])}|${root}|${shape}`;
       const existing = sessions.get(session);
       if (existing) return existing.info;
       let start = starts.get(session);
@@ -95,7 +107,7 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
           // still being retried, and spawning past it would put two servers on one project.
           await closing.get(session);
           if (stopping) throw new Error('语言服务已关闭');
-          const { id } = await connection.subprocess.spawn(located.program, located.args, { cwd: root, env: { PATH: located.envPath } });
+          const { id } = await connection.subprocess.spawn(located.program, located.args, { cwd: root, env: { PATH: located.envPath, ...override?.env } });
           const spawned = { connection, id, release: keep() };
           let handle: Process;
           try {
@@ -105,7 +117,11 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
             throw error;
           }
           const process: LspProcess = { session, generation: ++generation };
-          const info: LspSession = { ...process, server: posix.basename(located.program), root };
+          const info: LspSession = {
+            ...process, server: posix.basename(located.program), root,
+            initializationOptions: override?.initializationOptions, settings: override?.settings,
+            diagnostics: override?.diagnostics, timeout: override?.timeout,
+          };
           const running = { ...spawned, handle, info };
           sessions.set(session, running);
           handle.onData(({ stream, data }) => {

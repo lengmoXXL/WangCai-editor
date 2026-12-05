@@ -6,9 +6,12 @@ import { fileKey, machineKey, type FileClick, type LspData, type LspExit, type L
 import { changesBetween } from './merge';
 import { languageOf } from './mode';
 
-export const serviceFor = (file: FileClick): OpenOptions | undefined => {
+export const serviceFor = (file: FileClick, workspace?: FileClick): OpenOptions | undefined => {
   const language = languageOf(file.path);
-  return language ? { machine: file.machine, path: file.path, language } : undefined;
+  if (!language) return undefined;
+  // A file on another machine than the workspace's has no workspace root to share.
+  const scoped = workspace && machineKey(workspace.machine) === machineKey(file.machine) ? workspace.path : undefined;
+  return { machine: file.machine, path: file.path, language, workspace: scoped };
 };
 
 const features = {
@@ -192,7 +195,8 @@ class Session {
     this.client = new LSPClient({
       workspace: client => new EditorWorkspace(client),
       rootUri: uriOf(info.root),
-      timeout: 10_000,
+      initializationOptions: info.initializationOptions,
+      timeout: info.timeout ?? 10_000,
       // A hover answers with whatever the server sends, which can be wider than the page it hovers over: the window-wide
       // space tooltips default to would let it cover the panels beside this one, so the tooltip lives inside the editor and
       // keeps to its page, where the sheet caps its size and the editor clips what is left.
@@ -202,8 +206,13 @@ class Session {
       })],
       // What a server says about itself is the window's notification; what it logs goes to the plugin's lsp file.
       notificationHandlers: {
-        'textDocument/publishDiagnostics': (client, params) => (client.workspace as EditorWorkspace).publishDiagnostics(params.uri,
-          () => diagnostics.notificationHandlers!['textDocument/publishDiagnostics'](client, params)),
+        // The collection also syncs edits to the server, so it stays for every language; one that turns its diagnostics
+        // off drops the reports here.
+        'textDocument/publishDiagnostics': (client, params) => {
+          if (info.diagnostics === false) return true;
+          return (client.workspace as EditorWorkspace).publishDiagnostics(params.uri,
+            () => diagnostics.notificationHandlers!['textDocument/publishDiagnostics'](client, params));
+        },
         'window/showMessage': (_client, params) => {
           const text = String(params?.message ?? '');
           if (text) this.context.notify[Number(params?.type) === 1 ? 'error' : Number(params?.type) === 2 ? 'warn' : 'info'](text);
@@ -214,7 +223,11 @@ class Session {
     }).connect(transport);
     // The handshake is only what the client says about itself: a server that never answers it is still one this window can
     // write to, so what it says is kept for the tooltip and the session stays up.
-    void this.client.initializing.then(() => this.up(), (problem: Error) => {
+    void this.client.initializing.then(() => {
+      this.up();
+      // Servers that keep their settings out of the handshake take them as a configuration change once it is done.
+      if (info.settings !== undefined) this.client.notification('workspace/didChangeConfiguration', { settings: info.settings });
+    }, (problem: Error) => {
       // The card leaves; the status dot keeps the failure until a write confirms the transport.
       this.fail(problem);
     });

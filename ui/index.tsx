@@ -105,10 +105,10 @@ Vim.defineEx('write', 'w', (cm) => {
 
 const stateLabels: Record<ServiceStatus['state'], string> = { connecting: '正在启动', open: '运行中', closed: '已退出', missing: '未启动' };
 
-function LspStatus({ file }: { file: HistoryEntry }) {
+function LspStatus({ file, workspace }: { file: HistoryEntry; workspace?: FileClick }) {
   const [, rerender] = useReducer((count: number) => count + 1, 0);
   useEffect(() => services?.subscribe(rerender), []);
-  const options = serviceFor(file);
+  const options = serviceFor(file, workspace);
   const status = options && services?.status(options);
   if (!options || !status) return null;
   const failed = status.state === 'connecting' && !!status.error;
@@ -144,7 +144,7 @@ const keptShare = () => {
 const wrapKey = 'editor-wrap';
 const keptWrap = () => localStorage.getItem(wrapKey) === 'true';
 
-function EditorPage({ context, file, opened, peeking, navigate, preview, wrap }: { context: UiContext; file: HistoryEntry; opened: OpenFile; peeking: boolean; navigate: Navigate; preview: boolean; wrap: boolean }) {
+function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, workspace, workspaceLoading }: { context: UiContext; file: HistoryEntry; opened: OpenFile; peeking: boolean; navigate: Navigate; preview: boolean; wrap: boolean; workspace?: FileClick; workspaceLoading: boolean }) {
   const element = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLDivElement>(null);
   const divider = useRef<HTMLDivElement>(null);
@@ -162,7 +162,8 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap }:
     return byName;
   }, [places]);
   const key = fileKey(file);
-  const options = useMemo(() => serviceFor(file), [key]);
+  const scope = workspace && fileKey(workspace);
+  const options = useMemo(() => serviceFor(file, workspace), [key, scope]);
   const [session, setSession] = useState(() => options && services?.session(options));
   // Reconfigure the server in place to preserve editor history and in-progress input.
   const server = useMemo(() => new Compartment(), []);
@@ -173,11 +174,12 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap }:
   const link = useMemo(() => (options && services ? services.extension(options, () => opened.buffer.text!) : []), [options, session, opened]);
   useEffect(() => {
     const running = services;
-    if (!options || !running) return;
+    // A server started before the workspace is known would pick its root from the file alone, so the wait comes first.
+    if (!options || !running || workspaceLoading) return;
     void running.open(options);
     setSession(running.session(options));
     return running.subscribe(() => setSession(running.session(options)));
-  }, [options]);
+  }, [options, workspaceLoading]);
   // View callbacks outlive individual history entries for the same file.
   const shown = useRef(file);
   useLayoutEffect(() => { shown.current = file; }, [file]);
@@ -398,7 +400,7 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap }:
   </>;
 }
 
-function FileView({ context, file, navigate, back, forward, openSearch, peeking, onRead }: PageProps & { peeking: boolean; onRead: (key: string) => void }) {
+function FileView({ context, file, navigate, back, forward, openSearch, peeking, onRead, workspace, workspaceLoading }: PageProps & { peeking: boolean; onRead: (key: string) => void; workspace?: FileClick; workspaceLoading: boolean }) {
   const [opened, setOpened] = useState<OpenFile>();
   const buffer = opened?.buffer;
   const [, redraw] = useReducer((n: number) => n + 1, 0);
@@ -425,11 +427,11 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
   return <section className="editor" aria-label="编辑器">
     <Navigation context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} dirty={buffer?.dirty ?? false} dirtyFailed={buffer?.writeFailed ?? false}
       markdown={markdown} preview={preview} togglePreview={() => setPreviewEnabled(on => !on)} wrap={wrap} toggleWrap={toggleWrap}
-      refresh={() => buffer?.read()} lsp={<LspStatus file={file} />} />
+      refresh={() => buffer?.read()} lsp={<LspStatus file={file} workspace={workspace} />} />
     <div className="editor-main">
       {buffer?.error && !buffer.writeFailed && buffer.text !== undefined && <div className="file-message" role="status">读取失败，点击刷新重试</div>}
       {opened && opened.buffer.text !== undefined
-        ? <EditorPage context={context} file={file} opened={opened} peeking={peeking} navigate={navigate} preview={preview} wrap={wrap} />
+        ? <EditorPage context={context} file={file} opened={opened} peeking={peeking} navigate={navigate} preview={preview} wrap={wrap} workspace={workspace} workspaceLoading={workspaceLoading} />
         : <div className="file-message">{buffer?.error ? '读取失败，点击刷新重试' : '正在读取…'}</div>}
     </div>
   </section>;
@@ -465,7 +467,7 @@ function Body({ context, navigate, back, forward, openSearch, workspace, loading
     {!file ? <EmptyPage context={context} base={loading ? undefined : workspace} navigate={navigate} loading={loading} failed={scopeFailed} retry={retryScope} openSearch={openSearch} />
       : comparison
       ? <DiffView key={key} context={context} file={file} uri={comparison} navigate={navigate} back={back} forward={forward} />
-      : <FileView key={key} context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} peeking={searchOpen} onRead={onRead} />}
+      : <FileView key={key} context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} peeking={searchOpen} onRead={onRead} workspace={workspace} workspaceLoading={loading} />}
     {searchOpen && <Search context={context} services={services} visited={visited} workspace={searchBase} workspaceLoading={loading}
       visitedReady={!!visited && read && key === fileKey(visited)} peek={peek} navigate={accept} close={closeSearch} />}
   </div>;

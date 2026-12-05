@@ -493,8 +493,7 @@ test('a java file is read as java, so the command java names is the one it asks 
 // Markdown is served by markdown-oxide: a wiki link jumps to the note it names, and the headings are the symbols the
 // picker lists, nested under the heading they sit in.
 test('markdown jumps over a link and lists its headings as symbols', { timeout: 120000 }, () => withWindow('wangcai-editor-lsp-markdown', lists, async ({ home, page, errors }) => {
-  // A git root with the notes in separate folders: the server indexes the whole repo, so a link crosses folders.
-  mkdirSync(join(home, '.git'), { recursive: true });
+  // The notes sit in separate folders under the workspace: the server indexes all of it, so a link crosses folders.
   mkdirSync(join(home, 'vault'), { recursive: true });
   const beta = join(home, 'vault', 'Beta.md');
   writeFileSync(beta, '# Beta\n\ntext\n');

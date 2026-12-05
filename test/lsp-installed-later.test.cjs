@@ -6,21 +6,16 @@ const { lspDot, noServerReason, openEditorWorkspace, showFile, shownPanel } = re
 const { withWindow } = require('@lengmoxxl/wangcai-testkit');
 const { openRust, serverFor, unexpected } = require('./lsp-fixtures.cjs');
 
-test('a relative server command is found in its own project root from a nested file', () => withWindow('wangcai-editor-relative-server',
-  serverFor('rust', ['./language-server', join(__dirname, 'symbols-server.cjs'), '[]']), async ({ home, page, errors }) => {
-    const withServer = join(home, 'with-server'), withoutServer = join(home, 'without-server');
+test('a relative server command is found under the root the language configures', () => withWindow('wangcai-editor-relative-server',
+  serverFor('rust', ['./language-server', join(__dirname, 'symbols-server.cjs'), '[]'], { root: 'with-server' }), async ({ home, page, errors }) => {
+    const project = join(home, 'with-server');
     const body = 'fn main() {}';
-    for (const root of [withServer, withoutServer]) {
-      mkdirSync(join(root, 'src'), { recursive: true });
-      writeFileSync(join(root, 'Cargo.toml'), '');
-      writeFileSync(join(root, 'src', 'main.rs'), body);
-    }
-    symlinkSync(process.execPath, join(withServer, 'language-server'));
+    mkdirSync(join(project, 'src'), { recursive: true });
+    writeFileSync(join(project, 'src', 'main.rs'), body);
+    symlinkSync(process.execPath, join(project, 'language-server'));
     await openEditorWorkspace(page);
-    await showFile(shownPanel(page), join(withServer, 'src', 'main.rs'), body);
+    await showFile(shownPanel(page), join(project, 'src', 'main.rs'), body);
     await lspDot(shownPanel(page), 'open').waitFor();
-    await showFile(shownPanel(page), join(withoutServer, 'src', 'main.rs'), body);
-    assert.match(await noServerReason(page), /未找到/);
     assert.deepEqual(unexpected(errors), []);
   }));
 

@@ -6,9 +6,13 @@ export type History = { entries: HistoryEntry[]; index: number };
 export type Cursor = FileClick & { line: number; column: number };
 
 // The channel is JSON, so language-server bytes travel as base64.
-export type OpenOptions = { machine: FileClick['machine']; path: string; language: string };
+// `workspace` is the directory of the workspace the file is shown in, on the file's own machine, when there is one.
+export type OpenOptions = { machine: FileClick['machine']; path: string; language: string; workspace?: string };
 export type LspProcess = { session: string; generation: number };
-export type LspSession = LspProcess & { server: string; root: string; exit?: { code?: number } };
+export type LspSession = LspProcess & {
+  server: string; root: string; exit?: { code?: number };
+  initializationOptions?: unknown; settings?: unknown; diagnostics?: boolean; timeout?: number;
+};
 export type LspData = LspProcess & { data: string };
 export type LspExit = LspProcess & { code?: number };
 
@@ -55,7 +59,21 @@ export const directoryOf = (file: FileClick) => (file.type === 'directory' ? fil
 
 type Font = { family: string; size: number; lineHeight?: number };
 type MarkdownFontSize = { size: number; codeSize: number };
-type ServerOverride = { command?: string[]; markers?: string[] };
+type ServerOverride = {
+  command?: string[];
+  markers?: string[];
+  // The project root, relative to the workspace (to the file's directory without one) or absolute.
+  root?: string;
+  env?: Record<string, string>;
+  // Path globs that get no server: `*` stays inside one segment, `**` crosses them, and a directory covers what is under it.
+  exclude?: string[];
+  initializationOptions?: unknown;
+  // Sent as `workspace/didChangeConfiguration` once the server is initialized.
+  settings?: unknown;
+  diagnostics?: boolean;
+  // How long a request may take, in milliseconds. Defaults to 10000.
+  timeout?: number;
+};
 export type Settings = Profile & {
   font: Font;
   fontSizes?: Record<string, number | MarkdownFontSize>;

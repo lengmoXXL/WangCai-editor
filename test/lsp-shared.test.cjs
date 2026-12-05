@@ -40,7 +40,8 @@ test('two languages share one server and both workspaces show its diagnostics fo
   await search(page, 'preview.c');
   await waitForPath(shownPanel(page), preview);
   await notification(page, 'info').filter({ hasText: 'preview.c' }).waitFor();
-  assert.equal(starts(home), 2);
+  // A project marker inside the workspace starts nothing: the workspace is the root every file in it shares.
+  assert.equal(starts(home), 1);
   await closeWorkspace(workspaceTabs(page).first());
   await until(async () => (await workspaceTabs(page).count()) === 1);
   await waitForPath(shownPanel(page), preview);

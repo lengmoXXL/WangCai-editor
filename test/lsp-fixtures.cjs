@@ -31,7 +31,7 @@ const nodeServer = (env, ...args) => execFileSync(join(wangcaiApp(), 'wangcaicli
 // failure these cases are about, and it is not a page's own error.
 const unexpected = (errors) => errors.filter((text) => !text.includes('Request timed out'));
 
-const serverFor = (language, command) => ({ ...lists, tabs: lists.tabs.map((tab) => (tab === editorPlugin ? { id: tab, config: { lsp: { [language]: { command } } } } : tab)) });
+const serverFor = (language, command, settings = {}) => ({ ...lists, tabs: lists.tabs.map((tab) => (tab === editorPlugin ? { id: tab, config: { lsp: { [language]: { ...settings, command } } } } : tab)) });
 
 const starts = (home) => statSync(join(home, 'lsp-starts')).size;
 

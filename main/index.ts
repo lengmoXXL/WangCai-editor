@@ -24,7 +24,7 @@ export const config = {
   },
   // Font sizes are keyed by language ID.
   fontSizes: { type: 'object' },
-  // A language can replace its command or markers, or disable its server with false.
+  // Server settings are keyed by language ID; false disables a language's server.
   lsp: { type: 'object' },
 };
 
