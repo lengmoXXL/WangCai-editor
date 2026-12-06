@@ -1,12 +1,10 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtempSync, rmSync } = require('node:fs');
-const { tmpdir } = require('node:os');
-const { join } = require('node:path');
 const { activate } = require('../../main.cjs');
 
+const dataDirectory = require('./data-directory.cjs')('history');
+
 test('navigation histories persist across plugin activations and removals', async () => {
-  const dataDirectory = mkdtempSync(join(tmpdir(), 'wangcai-editor-history-'));
   const handlers = new Map();
   const context = {
     host: { dataDirectory },
@@ -37,6 +35,5 @@ test('navigation histories persist across plugin activations and removals', asyn
     assert.deepEqual(handlers.get('history')(), {});
   } finally {
     await dispose();
-    rmSync(dataDirectory, { recursive: true, force: true });
   }
 });

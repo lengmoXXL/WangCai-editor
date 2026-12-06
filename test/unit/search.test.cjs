@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { activate } = require('../../main.cjs');
+const dataDirectory = require('./data-directory.cjs')('search');
 
 test('grep keeps the matched snapshot when a file changes or disappears after rg returns', async () => {
   const handlers = new Map();
@@ -9,7 +10,7 @@ test('grep keeps the matched snapshot when a file changes or disappears after rg
     path: { text: path }, lines: { text: 'aaa dog here\n' }, line_number: 2, submatches: [{ start: 4, end: 7 }],
   } })).join('\n');
   const dispose = activate({
-    host: { dataDirectory: __dirname },
+    host: { dataDirectory },
     ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
     async connect() { return {
       disconnect() {},

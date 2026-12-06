@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { activate } = require('../../main.cjs');
+const dataDirectory = require('./data-directory.cjs')('resolve');
 
 test('address resolution uses the requested machine and directory, and releases connections', async () => {
   const machine = { id: 'remote', name: 'remote', host: 'example.com' };
@@ -8,7 +9,7 @@ test('address resolution uses the requested machine and directory, and releases 
   const paths = [];
   let disconnected = 0;
   const dispose = activate({
-    host: { dataDirectory: __dirname },
+    host: { dataDirectory },
     ui: { handle(method, handler) { handlers.set(method, handler); return () => handlers.delete(method); } },
     async request(plugin, method, params) {
       assert.deepEqual([plugin, method, params], ['@workspace', 'cwd', { workspaceId: 'work' }]);

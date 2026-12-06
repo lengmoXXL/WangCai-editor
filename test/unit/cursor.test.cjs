@@ -1,12 +1,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { activate } = require('../../main.cjs');
+const dataDirectory = require('./data-directory.cjs')('cursor');
 
 const setup = () => {
   const handlers = new Map();
   const published = [];
   const dispose = activate({
-    host: { dataDirectory: __dirname, config: {} },
+    host: { dataDirectory, config: {} },
     ui: {
       handle(method, handler) { handlers.set(method, handler); return () => handlers.delete(method); },
       publish(topic, data) { published.push({ topic, data }); },

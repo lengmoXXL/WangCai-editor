@@ -2,6 +2,7 @@ const { before, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { buildSync } = require('esbuild');
 const { activate } = require('../../main.cjs');
+const dataDirectory = require('./data-directory.cjs')('lsp');
 
 let LanguageServices;
 before(async () => {
@@ -84,7 +85,7 @@ test('disabled and unsupported languages skip the machine connection', async t =
   const handlers = new Map();
   const connect = t.mock.fn();
   const dispose = activate({
-    host: { config: { lsp: { python: false } }, dataDirectory: __dirname },
+    host: { config: { lsp: { python: false } }, dataDirectory },
     ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
     connect,
   });
@@ -101,7 +102,7 @@ test('restarting Python rechecks its configured executables after uninstall', as
   const handlers = new Map(), available = new Set(['pyright-langserver', 'pylsp']);
   const launched = [];
   const dispose = activate({
-    host: { dataDirectory: __dirname, config: {} },
+    host: { dataDirectory, config: {} },
     ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
     async connect() { return {
       disconnect() {}, onState(fn) { fn({ status: 'connected' }); return () => {}; },
@@ -130,7 +131,7 @@ test('relative and absolute spellings of one project command share a server', as
   const handlers = new Map();
   let spawned = 0;
   const dispose = activate({
-    host: { dataDirectory: __dirname, config: { lsp: {
+    host: { dataDirectory, config: { lsp: {
       c: { command: ['./bin/clangd', '--background-index'] }, cpp: { command: ['/project/bin/clangd', '--background-index'] },
     } } },
     ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
@@ -178,7 +179,7 @@ test('a server whose stream is unavailable is closed before a replacement starts
     disconnect() { references--; },
   };
   const dispose = activate({
-    host: { config: {}, dataDirectory: __dirname },
+    host: { config: {}, dataDirectory },
     ui: { handle(name, handler) { handlers.set(name, handler); return () => handlers.delete(name); }, publish() {} },
     async connect() { references++; return connection; },
   });
@@ -220,7 +221,7 @@ test('a process already dead at attach uses the three restart attempts', async t
     publish(name, data) { listeners.get(name)?.(data); },
     async request(name, data) { return handlers.get(name)(data); },
   };
-  const dispose = activate({ host: { config: {}, dataDirectory: __dirname }, ui, ...report,
+  const dispose = activate({ host: { config: {}, dataDirectory }, ui, ...report,
     async connect() { return {
       disconnect() {}, fs: { async stat() { return null; } }, subprocess: {
         async exec() { return { code: 0, stdout: Buffer.from('/bin\0/bin/clangd\n') }; },
@@ -269,7 +270,7 @@ for (const order of ['before', 'after']) test(`the old exit delivered ${order} t
       return result;
     },
   };
-  const dispose = activate({ host: { config: {}, dataDirectory: __dirname }, ui,
+  const dispose = activate({ host: { config: {}, dataDirectory }, ui,
     async connect() { return {
       disconnect() {}, onState(fn) { fn({ status: 'connected' }); return () => {}; },
       fs: { async stat() { return { isDirectory: true }; } },

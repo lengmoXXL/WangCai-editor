@@ -2,6 +2,7 @@ const { before, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { buildSync } = require('esbuild');
 const { activate } = require('../../main.cjs');
+const dataDirectory = require('./data-directory.cjs')('files');
 
 const { outputFiles } = buildSync({ stdin: { resolveDir: __dirname, contents: `
   export * from '../../ui/files';
@@ -213,7 +214,7 @@ test('a multiline paste preserves the UTF-8 BOM and merges each changed line sep
     let bytes = Buffer.from('\uFEFFA\r\nB\nC');
     const handlers = new Map();
     const dispose = activate({
-      host: { dataDirectory: __dirname },
+      host: { dataDirectory },
       ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
       async connect() { return { disconnect() {}, subprocess: { async exec() { return { code: 1, stdout: Buffer.alloc(0) }; } }, fs: {
         async readFile() { return bytes; }, async stat() { return { isDirectory: false }; }, async writeFile(_path, data) { bytes = Buffer.from(data); },
@@ -491,7 +492,7 @@ test('a picture and a file past the ceiling are the preview\'s to draw, and are 
   const handlers = new Map();
   let reads = 0, size = 12;
   const dispose = activate({
-    host: { dataDirectory: __dirname },
+    host: { dataDirectory },
     ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
     async connect() { return { disconnect() {}, subprocess: { async exec() { return { code: 0, stdout: Buffer.from(`${size}\n`) }; } }, fs: {
       async readFile() { reads++; return Buffer.from('text'); },
@@ -517,7 +518,7 @@ for (const trigger of ['autosave', 'close']) test(`${trigger} leaves a removed d
   const handlers = new Map(), writes = [], errors = [];
   let disk = '\uFEFFA\r\nB', readable = true;
   const dispose = activate({
-    host: { config: {}, dataDirectory: __dirname },
+    host: { config: {}, dataDirectory },
     ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
     async connect() { return { disconnect() {}, subprocess: { async exec() { return { code: 1, stdout: Buffer.alloc(0) }; } }, fs: {
       async readFile() { if (disk === null || !readable) throw new Error('cannot read'); return Buffer.from(disk); },
@@ -635,7 +636,7 @@ test('two editors and a diff share one file watch and read once per change', asy
     publish(_name, data) { for (const fn of listeners) fn(data); },
     request(name, data) { const result = handlers.get(name)(data); requests.push(result); return result; },
   };
-  const dispose = activate({ host: { config: {}, dataDirectory: __dirname }, ui,
+  const dispose = activate({ host: { config: {}, dataDirectory }, ui,
     async connect() { return { disconnect() {}, subprocess: { async exec() { return { code: 1, stdout: Buffer.alloc(0) }; } }, fs: {
       async stat() { return { isDirectory: true }; },
       async watch(path, _options, callback) {
@@ -702,7 +703,7 @@ for (const blocked of ['/homes', '/homes/me/project']) test(`external edits arri
     publish(_name, event) { for (const fn of listeners) fn(event); },
   };
   const file = { type: 'file', machine: { id: 'local' }, path: '/homes/me/project/note' };
-  const dispose = activate({ host: { config: {}, dataDirectory: __dirname }, ui,
+  const dispose = activate({ host: { config: {}, dataDirectory }, ui,
     async connect() { return { disconnect() {}, subprocess: { async exec() { return { code: 1, stdout: Buffer.alloc(0) }; } }, fs: {
       async readFile() { return Buffer.from(disk); },
       async stat(path) { return { isDirectory: path !== file.path }; },
@@ -761,7 +762,7 @@ test('a comparison observes a newly watched path while its other watch is unavai
 test('a change reaches only watchers of the same path on the same machine', async () => {
   const commands = new Map(), subscriptions = new Set(), watchers = new Map();
   const dispose = activate({
-    host: { config: {}, dataDirectory: __dirname },
+    host: { config: {}, dataDirectory },
     ui: {
       handle(method, handler) { commands.set(method, handler); return () => commands.delete(method); },
       publish(topic, data) { if (topic === 'changed') for (const act of subscriptions) act(data); },

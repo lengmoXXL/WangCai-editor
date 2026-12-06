@@ -2,6 +2,7 @@ const { before, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { buildSync } = require('esbuild');
 const { activate } = require('../../main.cjs');
+const dataDirectory = require('./data-directory.cjs')('lsp-config');
 
 let LanguageServices, serviceFor, trackModes;
 before(async () => {
@@ -34,7 +35,7 @@ const stubConnection = (spawned) => ({
 const mainWith = (config, spawned) => {
   const handlers = new Map();
   const dispose = activate({
-    host: { dataDirectory: __dirname, config },
+    host: { dataDirectory, config },
     ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
     async connect() { return stubConnection(spawned); },
   });

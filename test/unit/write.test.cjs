@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { activate } = require('../../main.cjs');
+const dataDirectory = require('./data-directory.cjs')('write');
 
 test('a write request carries the text as UTF-8 bytes, and releases connections', async () => {
   const machine = { id: 'remote', name: 'remote', host: 'example.com' };
@@ -8,7 +9,7 @@ test('a write request carries the text as UTF-8 bytes, and releases connections'
   const written = [];
   let disconnected = 0;
   const dispose = activate({
-    host: { dataDirectory: __dirname },
+    host: { dataDirectory },
     ui: { handle(method, handler) { handlers.set(method, handler); return () => handlers.delete(method); } },
     async connect() {
       return {
