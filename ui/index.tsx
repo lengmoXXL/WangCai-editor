@@ -420,10 +420,15 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
     setOpened(opened);
     return () => { void opened.close(); };
   }, [key]);
-  const readSettled = buffer?.text !== undefined || !!buffer?.error;
+  const readSettled = buffer?.text !== undefined || !!buffer?.error || !!buffer?.forPreview;
   useEffect(() => {
     if (readSettled) onRead(key);
   }, [readSettled, key, onRead]);
+  // The editor shows the path and leaves the drawing to the preview, which is asked once per visit.
+  const handed = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (buffer?.forPreview && handed.current !== key) { handed.current = key; void context.global.publish('preview:open', file); }
+  }, [buffer?.forPreview, key]);
   return <section className="editor" aria-label="编辑器">
     <Navigation context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} dirty={buffer?.dirty ?? false} dirtyFailed={buffer?.writeFailed ?? false}
       markdown={markdown} preview={preview} togglePreview={() => setPreviewEnabled(on => !on)} wrap={wrap} toggleWrap={toggleWrap}

@@ -95,6 +95,42 @@ test('the leader keys hand the file on show to the preview, and its directory to
   assert.deepEqual(errors, []);
 }));
 
+test('a picture and a file too large to read are handed to the preview once the editor shows their path', { timeout: 120000 }, () => withWindow('wangcai-editor-forward', lists, async ({ home, page, errors }) => {
+  const picture = join(home, 'photo.png');
+  const pixels = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  writeFileSync(picture, pixels);
+  const large = join(home, 'large.txt');
+  writeFileSync(large, Buffer.alloc(17 * 1024 * 1024, 'a'));
+  const binary = join(home, 'blob.bin');
+  writeFileSync(binary, Buffer.from([0, 1, 2, 3]));
+  // What the preview is handed is taken off the bus: the click is what is under test, not that view.
+  await page.evaluate(() => {
+    window.previews = [];
+    window.wangcai.subscribe('preview:open', (data) => window.previews.push(data.path));
+  });
+  await openEditorWorkspace(page);
+  const panel = shownPanel(page);
+  await clickFile(page, { type: 'file', machine, path: picture });
+  await until(async () => (await page.evaluate(() => window.previews.length)) === 1);
+  // The editor went to the path all the same, and has nothing of its own to say about the file.
+  assert.equal(await panel.locator('.editor-path').inputValue(), picture);
+  assert.equal(await panel.locator('.editor-code').count(), 0);
+  assert.equal(await page.locator('.notification.error').count(), 0);
+  // A file that changes is not a new visit, so the preview is not asked for it again.
+  writeFileSync(picture, Buffer.concat([pixels, Buffer.from('\n')]));
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate(() => window.previews.length), 1);
+  // Past 16 MiB the node reads nothing at all, so the editor does not read it either.
+  await clickFile(page, { type: 'file', machine, path: large });
+  await until(async () => (await page.evaluate(() => window.previews.length)) === 2);
+  assert.equal(await panel.locator('.editor-path').inputValue(), large);
+  // What neither view draws is still this page's to say.
+  await clickFile(page, { type: 'file', machine, path: binary });
+  await notification(page, 'error').filter({ hasText: '暂不支持二进制文件' }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.previews), [picture, large]);
+  assert.deepEqual(errors, []);
+}));
+
 test('a selection is painted on the line the cursor is on, which gives up its own fill', { timeout: 120000 }, () => withWindow('wangcai-editor-selection', lists, async ({ home, page, errors }) => {
   // The colour a layer that paints nothing reports, which is what "painted" is measured against: a layer painting none
   // lets what is beneath it show.

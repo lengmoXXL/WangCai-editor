@@ -28,6 +28,12 @@ exit 1`, 'sh', ...entries], { cwd: '/' });
   }
 }
 
+// The size of a file on the machine, without reading it: the node's own stat says only whether it is a directory.
+async function fileSize(connection: MachineConnection, path: string) {
+  const sized = await connection.subprocess.exec('/bin/sh', ['-c', 'stat -c %s -- "$1" 2>/dev/null || stat -f %z -- "$1" 2>/dev/null', 'sh', path], { cwd: '/' });
+  return parseInt(Buffer.from(sized.stdout).toString(), 10);
+}
+
 type Listen = (path: string, changed: (event: FileChanges) => void) => Promise<(replaced?: boolean) => void>;
 
 async function watchFile(connection: MachineConnection, path: string, listen: Listen, changed: () => void) {
@@ -97,9 +103,19 @@ async function watchFile(connection: MachineConnection, path: string, listen: Li
 }
 
 export function registerFiles(context: MainContext, { withConnection }: ReturnType<typeof machineAccess>, signal: AbortSignal) {
+  // Local image bytes cross the JSON channel as base64.
+  const imageTypes = new Map(Object.entries({
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+    svg: 'image/svg+xml', bmp: 'image/bmp', avif: 'image/avif', ico: 'image/x-icon',
+  }));
+  const pictureType = (path: string) => imageTypes.get(path.slice(path.lastIndexOf('.') + 1).toLowerCase());
+  // The largest file the editor takes: the node reads a whole file only up to this size, so a larger one is the preview's to draw.
+  const readCeiling = 16 * 1024 * 1024;
   const handlers = [
     context.ui.handle('read', ({ machine, path }: { machine: FileClick['machine']; path: string }): Promise<ReadResult> =>
       withConnection(machine, async (connection) => {
+        // What the preview draws, and what is too large to read here, is the preview's to show: neither is read.
+        if (pictureType(path) !== undefined || await fileSize(connection, path) > readCeiling) return { preview: true } as const;
         const bytes = await connection.fs.readFile(path).catch(async (error: Error) => {
           // Only a stat that answers null means the file is gone; one that fails says nothing about it.
           if (await connection.fs.stat(path).then((stat) => stat === null, () => false)) return { missing: true } as const;
@@ -122,15 +138,10 @@ export function registerFiles(context: MainContext, { withConnection }: ReturnTy
       })),
   ];
 
-  // Local image bytes cross the JSON channel as base64.
-  const imageTypes = new Map(Object.entries({
-    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
-    svg: 'image/svg+xml', bmp: 'image/bmp', avif: 'image/avif', ico: 'image/x-icon',
-  }));
   const imageCeiling = 10 * 1024 * 1024;
   handlers.push(context.ui.handle('read-image', ({ machine, path }: { machine: FileClick['machine']; path: string }): Promise<ImageBytes> =>
     withConnection(machine, async (connection) => {
-      const mime = imageTypes.get(path.slice(path.lastIndexOf('.') + 1).toLowerCase());
+      const mime = pictureType(path);
       if (!mime) throw new Error('暂不支持该图片格式');
       const bytes = await connection.fs.readFile(path);
       if (bytes.byteLength > imageCeiling) throw new Error('图片过大，无法预览');

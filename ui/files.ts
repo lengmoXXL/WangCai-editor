@@ -126,6 +126,8 @@ function mergeDiskChanges(base: DiskRevision, local: string, disk: string, exter
 class FileBuffer {
   text?: string;
   error = '';
+  // The preview draws this file instead of the editor.
+  forPreview = false;
   // A failed write keeps the dirty mark; this tells the header to say why it stays.
   writeFailed = false;
   private raw?: string;
@@ -283,8 +285,9 @@ class FileBuffer {
     try {
       const result = await this.context.ui.request<ReadResult>('read', this.file);
       if (!('text' in result)) {
-        // A file that is gone, or one that will never be text, takes its page with it; edits still unsaved stay.
+        // A file the preview draws, one that is gone, or one that will never be text takes its page with it; edits still unsaved stay.
         if (!('reason' in result) && !this.dirty) { this.text = undefined; this.raw = undefined; this.disk = undefined; this.bom = ''; this.endings = ['\n']; }
+        if ('preview' in result) { this.forPreview = true; this.changed(); return; }
         this.failed('missing' in result ? '文件不存在' : 'reason' in result ? result.reason : result.notText);
         return;
       }
@@ -295,6 +298,7 @@ class FileBuffer {
       return;
     }
     this.error = '';
+    this.forPreview = false;
     this.writeFailed = false;
     this.subscription?.retry();
     const before = this.disk;

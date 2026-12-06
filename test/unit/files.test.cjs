@@ -215,7 +215,7 @@ test('a multiline paste preserves the UTF-8 BOM and merges each changed line sep
     const dispose = activate({
       host: { dataDirectory: __dirname },
       ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
-      async connect() { return { disconnect() {}, subprocess: { async exec() { return { code: 1 }; } }, fs: {
+      async connect() { return { disconnect() {}, subprocess: { async exec() { return { code: 1, stdout: Buffer.alloc(0) }; } }, fs: {
         async readFile() { return bytes; }, async stat() { return { isDirectory: false }; }, async writeFile(_path, data) { bytes = Buffer.from(data); },
       } }; },
     });
@@ -487,6 +487,30 @@ test('a read merges CRLF edits and a queued save waits for the latest keystroke'
   await close();
 });
 
+test('a picture and a file past the ceiling are the preview\'s to draw, and are not read', async () => {
+  const handlers = new Map();
+  let reads = 0, size = 12;
+  const dispose = activate({
+    host: { dataDirectory: __dirname },
+    ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
+    async connect() { return { disconnect() {}, subprocess: { async exec() { return { code: 0, stdout: Buffer.from(`${size}\n`) }; } }, fs: {
+      async readFile() { reads++; return Buffer.from('text'); },
+      async stat() { return { isDirectory: false }; },
+    } }; },
+  });
+  try {
+    const read = (path) => handlers.get('read')({ machine: { id: 'local' }, path });
+    assert.deepEqual(await read('/note.png'), { preview: true });
+    assert.equal(reads, 0);
+    size = 16 * 1024 * 1024 + 1;
+    assert.deepEqual(await read('/note.txt'), { preview: true });
+    assert.equal(reads, 0);
+    size = 12;
+    assert.deepEqual(await read('/note.txt'), { text: 'text' });
+    assert.equal(reads, 1);
+  } finally { await dispose(); }
+});
+
 for (const trigger of ['autosave', 'close']) test(`${trigger} leaves a removed dirty file unwritten and keeps its edits`, async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const file = { type: 'file', machine: { id: 'local' }, path: '/work/note' };
@@ -495,7 +519,7 @@ for (const trigger of ['autosave', 'close']) test(`${trigger} leaves a removed d
   const dispose = activate({
     host: { config: {}, dataDirectory: __dirname },
     ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
-    async connect() { return { disconnect() {}, subprocess: { async exec() { return { code: 1 }; } }, fs: {
+    async connect() { return { disconnect() {}, subprocess: { async exec() { return { code: 1, stdout: Buffer.alloc(0) }; } }, fs: {
       async readFile() { if (disk === null || !readable) throw new Error('cannot read'); return Buffer.from(disk); },
       async stat() { return disk === null ? null : { isDirectory: false }; },
       async writeFile(_path, bytes) { disk = Buffer.from(bytes).toString(); writes.push(disk); },
@@ -612,7 +636,7 @@ test('two editors and a diff share one file watch and read once per change', asy
     request(name, data) { const result = handlers.get(name)(data); requests.push(result); return result; },
   };
   const dispose = activate({ host: { config: {}, dataDirectory: __dirname }, ui,
-    async connect() { return { disconnect() {}, subprocess: { async exec() { return { code: 1 }; } }, fs: {
+    async connect() { return { disconnect() {}, subprocess: { async exec() { return { code: 1, stdout: Buffer.alloc(0) }; } }, fs: {
       async stat() { return { isDirectory: true }; },
       async watch(path, _options, callback) {
         assert.ok(path === '/' || path === '/work');
@@ -679,7 +703,7 @@ for (const blocked of ['/homes', '/homes/me/project']) test(`external edits arri
   };
   const file = { type: 'file', machine: { id: 'local' }, path: '/homes/me/project/note' };
   const dispose = activate({ host: { config: {}, dataDirectory: __dirname }, ui,
-    async connect() { return { disconnect() {}, subprocess: { async exec() { return { code: 1 }; } }, fs: {
+    async connect() { return { disconnect() {}, subprocess: { async exec() { return { code: 1, stdout: Buffer.alloc(0) }; } }, fs: {
       async readFile() { return Buffer.from(disk); },
       async stat(path) { return { isDirectory: path !== file.path }; },
       async watch(path, _options, callback) {
@@ -743,7 +767,7 @@ test('a change reaches only watchers of the same path on the same machine', asyn
       publish(topic, data) { if (topic === 'changed') for (const act of subscriptions) act(data); },
     },
     async connect(machine) { return {
-      subprocess: { async exec() { return { code: 1 }; } },
+      subprocess: { async exec() { return { code: 1, stdout: Buffer.alloc(0) }; } },
       fs: { async watch(_path, _options, changed) { watchers.set(machine.host, changed); return () => watchers.delete(machine.host); } },
       disconnect() {},
     }; },
