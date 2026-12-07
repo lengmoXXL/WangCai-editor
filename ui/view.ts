@@ -1,10 +1,16 @@
 import { EditorState, type Text } from '@codemirror/state';
 import { EditorView, drawSelection, highlightActiveLine, lineNumbers } from '@codemirror/view';
-import { Vim, vim } from '@replit/codemirror-vim';
+import { Vim, getCM, vim, type CodeMirrorV } from '@replit/codemirror-vim';
 import type { HistoryEntry } from '../shared';
 
 // Vim callbacks expose the CM5 interface. Its CM6 adapter also holds the EditorView.
 export const viewOf = (cm: unknown) => (cm as { cm6?: EditorView }).cm6;
+
+// A keymap that types acts only while vim is inserting; a view without vim is taken as one that is.
+export function inserting(view: EditorView) {
+  const cm = getCM(view) as CodeMirrorV | undefined;
+  return !cm || cm.state.vim.mode === 'insert';
+}
 
 export function cursorPosition(state: EditorState) {
   const head = state.selection.main.head;

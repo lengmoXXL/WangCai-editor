@@ -101,6 +101,36 @@ test('Enter continues Markdown lists in the preview and the source view', { time
   assert.deepEqual(errors, []);
 }));
 
+test('Tab and Shift-Tab move a Markdown list item in and out while inserting', { timeout: 120000 }, () => withWindow('wangcai-editor-list-indent', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'indent.md');
+  const body = '- first item\n- second item\n\ntext\n\n```yaml\n- name: sample\n```\n';
+  await showWritten(page, file, body, 'first item');
+  await md(page, 'cm-md-bullet').waitFor();
+  const lines = lineBoxes(shownPanel(page));
+  await lines.filter({ hasText: 'second item' }).click();
+  await page.keyboard.press('A');
+  await page.keyboard.press('Tab');
+  await until(() => readFileSync(file, 'utf8') === '- first item\n  - second item\n\ntext\n\n```yaml\n- name: sample\n```\n');
+  await page.keyboard.press('Shift+Tab');
+  await until(() => readFileSync(file, 'utf8') === body);
+  // What is no list item still takes Tab as two spaces at the caret and Shift-Tab as nothing.
+  for (const [line, typed] of [['text', 'text  \n'], ['name: sample', '- name: sample  \n']]) {
+    await lines.filter({ hasText: line }).click();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('A');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    await until(() => readFileSync(file, 'utf8').includes(typed));
+  }
+  // Normal mode is not typing: the item stays where it is.
+  await lines.filter({ hasText: 'second item' }).click();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(200);
+  assert.equal(readFileSync(file, 'utf8'), '- first item\n- second item\n\ntext  \n\n```yaml\n- name: sample  \n```\n');
+  assert.deepEqual(errors, []);
+}));
+
 test('o and O continue Markdown lists, including the first line', { timeout: 120000 }, () => withWindow('wangcai-editor-list-open', lists, async ({ home, page, errors }) => {
   const file = join(home, 'open.md');
   await showWritten(page, file, '# Tasks\n\n- first item\n1. ordered\n- [x] completed task\n', 'first item');

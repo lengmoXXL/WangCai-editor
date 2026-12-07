@@ -12,7 +12,7 @@ import { LanguageServices, serviceFor, type DisplayedFile, type LocationFeature,
 import { languageOf, modeFor, subscribeModes, trackModes } from './mode';
 import { markdownPreview } from './preview';
 import { editorTheme, trackTheme } from './theme';
-import { cursorPosition, mapVimAction, restorePosition, viewChrome, viewOf } from './view';
+import { cursorPosition, inserting, mapVimAction, restorePosition, viewChrome, viewOf } from './view';
 import { DiffView, parseGitUri } from './diff';
 import { fileBuffers, type OpenFile } from './files';
 import { Search, searchLocationKey } from './search';
@@ -47,8 +47,7 @@ const pasteOverSelection = Prec.high(EditorView.domEventHandlers({
 const tab = Prec.high(keymap.of([{
   key: 'Tab',
   run: (view) => {
-    const cm = getCM(view) as CodeMirrorV | undefined;
-    if (cm && cm.state.vim.mode !== 'insert') return false;
+    if (!inserting(view)) return false;
     const { state } = view;
     if (state.selection.ranges.some((range) => !range.empty)) return indentMore(view);
     view.dispatch(state.replaceSelection(state.facet(indentUnit)), { scrollIntoView: true, userEvent: 'input' });
@@ -60,8 +59,7 @@ const tab = Prec.high(keymap.of([{
 const enter = Prec.low(keymap.of([{
   key: 'Enter',
   run: (view) => {
-    const cm = getCM(view) as CodeMirrorV | undefined;
-    if (cm && cm.state.vim.mode !== 'insert') return false;
+    if (!inserting(view)) return false;
     return insertNewlineAndIndent(view);
   },
 }]));

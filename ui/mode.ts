@@ -1,12 +1,13 @@
+import { indentLess, indentMore } from '@codemirror/commands';
 import { indentService, syntaxTree } from '@codemirror/language';
-import { Compartment, EditorState, RangeSet, RangeValue, StateField, type Extension, type Line, type Range } from '@codemirror/state';
-import { EditorView, ViewPlugin, keymap } from '@codemirror/view';
+import { Compartment, Prec, RangeSet, RangeValue, StateField, type EditorState, type Extension, type Line, type Range } from '@codemirror/state';
+import { EditorView, ViewPlugin, keymap, type Command } from '@codemirror/view';
 import { NodeProp, type SyntaxNode, type Tree } from '@lezer/common';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
 import { CodeMirror, Vim, type ActionFn } from '@replit/codemirror-vim';
 import { languageForPath, type SyntaxLanguage, type SyntaxLanguages } from '../shared';
 import { syntaxLanguage } from './syntax';
-import { viewOf } from './view';
+import { inserting, viewOf } from './view';
 
 let languages: SyntaxLanguages;
 const listeners = new Set<() => void>();
@@ -94,6 +95,24 @@ const markdownKeys = keymap.of([{
   },
 }]);
 
+function indentItem(view: EditorView, indent: Command) {
+  if (!inserting(view)) return false;
+  const { state } = view;
+  const line = state.doc.lineAt(state.selection.main.head);
+  if (!canInsertMarkup(state, line.from) || !continuation(line, false)?.marker) return false;
+  return indent(view);
+}
+
+// In a list, Tab and Shift-Tab in insert mode move the item's line in and out by one step; anywhere else the keys are
+// left alone. It sits above the editor's own Tab binding, which answers first otherwise.
+const listIndent = Prec.highest(keymap.of([{
+  key: 'Tab',
+  run: (view) => indentItem(view, indentMore),
+}, {
+  key: 'Shift-Tab',
+  run: (view) => indentItem(view, indentLess),
+}]));
+
 const markdownViews = new Set<EditorView>();
 const markdownView = ViewPlugin.define(view => {
   markdownViews.add(view);
@@ -155,7 +174,7 @@ function editingFor(id: string, { comment, indentAfter }: SyntaxLanguage) {
     view.dispatch({ changes: { from, insert: `>${closing}` }, selection: { anchor: from + 1 }, userEvent: 'input.type' });
     return true;
   }));
-  if (id === 'markdown') extra.push(embeddedRegions, markdownKeys, markdownView);
+  if (id === 'markdown') extra.push(embeddedRegions, markdownKeys, markdownView, listIndent);
   return extra;
 }
 
