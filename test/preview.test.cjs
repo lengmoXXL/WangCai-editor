@@ -271,6 +271,24 @@ const listTextLeft = (line, text) => line.evaluate((el, text) => {
   return range.getBoundingClientRect().left;
 }, text);
 
+// The number's box is trimmed to its digits' cap height, so the middle of that box is where the digits are drawn; the
+// text's x-height centre is half the ink height of an x above the line's baseline.
+const numberCentreDelta = (scope) => scope.evaluate((el) => {
+  const number = el.querySelector('.cm-md-list-number');
+  const box = number.getBoundingClientRect();
+  const line = number.closest('.cm-line');
+  const style = getComputedStyle(line);
+  const paint = document.createElement('canvas').getContext('2d');
+  paint.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  const xHeight = paint.measureText('x').actualBoundingBoxAscent;
+  const probe = document.createElement('span');
+  probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+  line.appendChild(probe);
+  const baseline = probe.getBoundingClientRect().bottom;
+  probe.remove();
+  return Math.abs((box.y + box.height / 2) - (baseline - xHeight / 2));
+});
+
 test('unordered list dots and task checkboxes share a marker column', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-task-align', lists, async ({ home, page, errors }) => {
   const file = join(home, 'taskalign.md');
   await showWritten(page, file, '# T\n\n-   [x] 视图\n- [ ]   item2\n-   item3\n    wide continuation\n    -    [ ] child task\n    *    child item\n\n+ another item\n  continued text\n', 'T');
@@ -325,14 +343,33 @@ test('ordered list previews count from each list’s first marker', { timeout: 1
     parseFloat(getComputedStyle(el.closest('.cm-line')).fontSize));
   assert.ok(Math.abs(scale - 0.85) < 0.01, `number scale is ${scale}`);
   const lines = lineBoxes(shownPanel(page));
-  const first = await listTextLeft(lines.filter({ hasText: 'first' }), 'first');
-  const continuation = await listTextLeft(lines.filter({ hasText: 'continuation' }), 'continuation');
-  assert.ok(Math.abs(first - continuation) < 0.1, `ordered continuation starts at ${continuation} instead of ${first}`);
   await numbers.filter({ hasText: /^6\.$/ }).click();
   await until(async () => (await lines.filter({ hasText: '1. last' }).count()) === 1);
   await lines.first().click();
   writeFileSync(file, source.replace('> 4. first', '> 9. first'));
   await until(async () => (await numbers.allTextContents()).join(' ') === '9. 7) 8) 11. 0) 1)');
+  assert.deepEqual(errors, []);
+}));
+
+test('ordered list numbers take the bullet’s colour, column and line', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-list-number-style', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'orderedstyle.md');
+  await showWritten(page, file, '# Lists\n\n- dot\n1. one\n10. ten\n\ntail\n', 'Lists');
+  const panel = shownPanel(page);
+  const lines = lineBoxes(panel);
+  await lines.filter({ hasText: 'tail' }).first().click();
+  const numbers = panel.locator('.cm-md-list-number');
+  await until(async () => (await numbers.allTextContents()).join(' ') === '1. 2.');
+  assert.equal(await numbers.first().evaluate(el => getComputedStyle(el).color),
+    await panel.locator('.cm-md-bullet').first().evaluate(el => getComputedStyle(el).color));
+  // The number keeps the column of its own text and takes the source's space after the mark along, so an ordered
+  // item's text starts where a bullet's does, whatever the source's marker was.
+  const dot = await listTextLeft(lines.filter({ hasText: 'dot' }), 'dot');
+  for (const text of ['one', 'ten']) {
+    const left = await listTextLeft(lines.filter({ hasText: text }), text);
+    assert.ok(Math.abs(left - dot) < 0.1, `"${text}" starts at ${left} instead of ${dot}`);
+  }
+  const delta = await numberCentreDelta(panel);
+  assert.ok(delta <= 0.5, `number off the text's x-height centre by ${delta}px`);
   assert.deepEqual(errors, []);
 }));
 

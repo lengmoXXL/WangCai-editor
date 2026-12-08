@@ -66,6 +66,8 @@ class ImageWidget extends WidgetType {
   ignoreEvent() { return false; }
 }
 
+// A dot or a checkbox is drawn in a column of its own, so it gets a shape to sit in; a number is drawn over the width
+// the slot keeps for it.
 function listMarkerDOM(prefix: string, marker: HTMLElement, numbered = false) {
   const slot = document.createElement('span');
   slot.className = 'cm-md-list-slot';
@@ -512,7 +514,9 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
         const number = orderedListNumber(list, from, doc);
         if (number === undefined) return;
         const label = `${number}${doc.sliceString(to - 1, to)}`;
-        replace(from, to, new ListMarkerWidget(label, doc.sliceString(from, to), true));
+        // The number takes the column its own text needs and the source's space after the mark goes with it, so an
+        // ordered item's text starts where a bullet's does.
+        replace(from, sameLine?.from ?? to, new ListMarkerWidget(label, label, true));
         return;
       }
       if (name === 'Blockquote') {
