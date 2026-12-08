@@ -240,6 +240,11 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
       control.current = undefined;
     };
   }, [context, file.path, opened]);
+  // The keys can reach this view after the file has changed, since the shell hands them to the page as it shows it,
+  // and the view then goes with the file: they are handed to the page before it does.
+  useLayoutEffect(() => () => {
+    if (control.current?.hasFocus) pageOf(element.current)?.focus({ preventScroll: true });
+  }, []);
 
   useLayoutEffect(() => {
     const view = control.current;
