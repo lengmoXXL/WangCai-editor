@@ -1,5 +1,6 @@
-/* The pane also anchors what is laid over the text: a panel of places, which sits at its corner. */
-.editor { position: relative; height: 100%; display: flex; flex-direction: column; color: var(--wc-foreground); font-size: 12px; }
+/* The pane also anchors what is laid over the text: a panel of places, which sits at its corner. The list markers —
+   the bullet, the number, the checkbox and the task marker left in the source — all read in one grey. */
+.editor { --list-marker: oklch(from var(--wc-muted) l 0 0); position: relative; height: 100%; display: flex; flex-direction: column; color: var(--wc-foreground); font-size: 12px; }
 .editor, .editor * { box-sizing: border-box; }
 .editor-code { flex: 1; min-height: 0; }
 /* The rendered page's text is capped to the chosen width while the editor's scroller keeps the whole pane, so the
@@ -67,9 +68,9 @@ a.cm-md-link { cursor: pointer; }
 .cm-md-list-shape { position: absolute; inset-inline-start: 0; top: 0; height: 100%; width: max-content; max-width: 100%; }
 .cm-md-list-shape::before { content: '- '; visibility: hidden; }
 .cm-md-bullet { text-align: center; }
-.cm-md-bullet, .cm-md-list-number { color: oklch(from var(--wc-muted) l 0 0); }
+.cm-md-bullet, .cm-md-list-number { color: var(--list-marker); }
 .cm-md-list-number { text-box: trim-both cap alphabetic; font-size: 0.85em; font-weight: 700; }
-.cm-md-task { font: inherit; aspect-ratio: 1; margin: 0; cursor: pointer; appearance: none; border: 1px solid var(--wc-border); border-radius: 2px; background: transparent; }
+.cm-md-task { font: inherit; aspect-ratio: 1; margin: 0; cursor: pointer; appearance: none; border: 1px solid var(--list-marker); border-radius: 2px; background: transparent; }
 .cm-md-bullet, .cm-md-task, .cm-md-list-number {
   position: absolute;
   inset-inline-start: 0;
@@ -78,8 +79,8 @@ a.cm-md-link { cursor: pointer; }
 }
 .cm-md-bullet, .cm-md-task { width: min(1em, 87.5%); }
 /* The tick is an inline SVG, which cannot read the theme tokens; its stroke keeps the default background hue. */
-.cm-md-task:checked { background: var(--wc-accent) url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2010%2010%22%3E%3Cpath%20d%3D%22M2%205.2%204.2%207.4%208%203%22%20fill%3D%22none%22%20stroke%3D%22%23191a1b%22%20stroke-width%3D%221.6%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E") center / 72% no-repeat; border-color: var(--wc-accent); }
-.cm-md-task:hover { border-color: var(--wc-accent); }
+.cm-md-task:checked { background: var(--list-marker) url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2010%2010%22%3E%3Cpath%20d%3D%22M2%205.2%204.2%207.4%208%203%22%20fill%3D%22none%22%20stroke%3D%22%23191a1b%22%20stroke-width%3D%221.6%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E") center / 72% no-repeat; }
+.cm-md-task:hover { border-color: var(--wc-foreground); }
 .cm-md-task:focus-visible { outline: 2px solid var(--wc-accent); outline-offset: 1px; }
 /* High-contrast mode strips backgrounds and images, so the box hands back to the platform's own drawing there. */
 @media (forced-colors: active) { .cm-md-task, .cm-md-task:checked { appearance: auto; background: none; } }

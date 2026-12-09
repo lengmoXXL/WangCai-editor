@@ -51,8 +51,8 @@ export function editorTheme({ font, fontSizes }: Settings, path: string, theme =
     { tag: tags.inserted, color: theme.green },
     { tag: tags.deleted, color: theme.red },
     { tag: tags.changed, color: theme.yellow },
-    // The task marker "[ ]" is an atom; it reads with the heading blue rather than the numeric yellow.
-    { tag: tags.atom, color: theme.blue },
+    // The task marker "[ ]" is an atom.
+    { tag: tags.atom, color: 'var(--list-marker)' },
     { tag: [tags.keyword, tags.modifier, tags.operatorKeyword, tags.controlKeyword, tags.definitionKeyword, tags.moduleKeyword], color: theme.magenta },
     { tag: [tags.typeName, tags.className, tags.namespace, tags.tagName], color: theme.cyan },
     { tag: [tags.function(tags.variableName), tags.function(tags.propertyName), tags.macroName], color: theme.blue },

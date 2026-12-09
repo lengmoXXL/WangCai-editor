@@ -324,12 +324,28 @@ test('unordered list dots and task checkboxes share a marker column', { timeout:
   const bulletLine = lines.filter({ hasText: 'item3' });
   await bulletLine.locator('.cm-md-bullet').click();
   await until(async () => (await bulletLine.innerText()).trim() === '-   item3');
-  await lines.nth(3).click();
-  const [marker, heading] = await Promise.all([
-    taskMarkers(panel).last().evaluate((el) => getComputedStyle(el).color),
-    md(page, 'cm-md-h1').evaluate((el) => getComputedStyle(el).color),
-  ]);
-  assert.equal(marker, heading);
+  assert.deepEqual(errors, []);
+}));
+
+test('task checkboxes read in the bullet’s colour, drawn and in the source', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-task-colour', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'taskcolour.md');
+  await showWritten(page, file, '# T\n\n- bullet\n- [ ] open\n- [x] done\n\ntail\n', 'T');
+  const panel = shownPanel(page);
+  const lines = lineBoxes(panel);
+  await lines.filter({ hasText: 'tail' }).first().click();
+  const boxes = taskBoxes(panel);
+  await until(async () => (await boxes.count()) === 2);
+  const bullet = await panel.locator('.cm-md-bullet').first().evaluate(el => getComputedStyle(el).color);
+  assert.equal(await boxes.nth(0).evaluate(el => getComputedStyle(el).borderTopColor), bullet);
+  assert.equal(await boxes.nth(1).evaluate(el => getComputedStyle(el).backgroundColor), bullet);
+  // Hovering a box only lifts its border to the colour of the text beside it.
+  await boxes.nth(0).hover();
+  assert.equal(await boxes.nth(0).evaluate(el => getComputedStyle(el).borderTopColor),
+    await codeContent(panel).evaluate(el => getComputedStyle(el).color));
+  // The marker a caret line keeps in the source reads the same.
+  await lines.filter({ hasText: 'done' }).first().click();
+  await until(async () => (await taskMarkers(panel).count()) === 1);
+  assert.equal(await taskMarkers(panel).first().evaluate(el => getComputedStyle(el).color), bullet);
   assert.deepEqual(errors, []);
 }));
 
