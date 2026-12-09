@@ -76,12 +76,13 @@ test('a markdown file opens rendered, and the caret line keeps its syntax', { ti
 
 test('Enter continues Markdown lists in the preview and the source view', { timeout: 120000 }, () => withWindow('wangcai-editor-list-enter', lists, async ({ home, page, errors }) => {
   const file = join(home, 'lists.md');
-  await showWritten(page, file, '# Tasks\n\n- first item\n- [x] completed task\n\n```yaml\n- name: sample\n```\n', 'first item');
+  await showWritten(page, file, '# Tasks\n\n- first item\n- [x] completed task\n- [/] in progress\n\n```yaml\n- name: sample\n```\n', 'first item');
   await md(page, 'cm-md-bullet').waitFor();
   const lines = lineBoxes(shownPanel(page));
   for (const [line, text, next] of [
     ['first item', 'next item', '- next item'],
     ['completed task', 'next task', '- [ ] next task'],
+    ['in progress', 'later task', '- [ ] later task'],
   ]) {
     await lines.filter({ hasText: line }).click();
     await page.keyboard.press('A');
@@ -346,6 +347,54 @@ test('task checkboxes read in the bullet’s colour, drawn and in the source', {
   await lines.filter({ hasText: 'done' }).first().click();
   await until(async () => (await taskMarkers(panel).count()) === 1);
   assert.equal(await taskMarkers(panel).first().evaluate(el => getComputedStyle(el).color), bullet);
+  assert.deepEqual(errors, []);
+}));
+
+test('alternative task statuses draw their own boxes and toggle like Obsidian', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-task-status', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'statuses.md');
+  await showWritten(page, file, '# T\n\n- bullet\n- [ ] open\n- [x] done\n- [/] progress\n- [-] cancelled\n  - [ ] nested\n- [>] forwarded\n- [?] question\n- [i] info\n- [q] unknown\n- [ ]\n\n1. [I] ordered idea\n\ntail\n', 'T');
+  const panel = shownPanel(page);
+  const lines = lineBoxes(panel);
+  await lines.filter({ hasText: 'tail' }).first().click();
+  const boxes = taskBoxes(panel);
+  await until(async () => (await boxes.count()) === 11);
+  // [ ] and [x] stay a checkbox; every other status is a box of its own that carries its character.
+  assert.deepEqual(await boxes.evaluateAll((els) => els.map((el) => el instanceof HTMLInputElement ? (el.checked ? 'x' : ' ') : el.dataset.task)),
+    [' ', 'x', '/', '-', ' ', '>', '?', 'i', 'q', ' ', 'I']);
+  const status = (char) => panel.locator(`.cm-md-task[data-task="${char}"]`);
+  const token = (name) => codeContent(panel).evaluate((el, name) => getComputedStyle(el).getPropertyValue(name).trim(), name);
+  const bullet = await panel.locator('.cm-md-bullet').first().evaluate(el => getComputedStyle(el).color);
+  // A boxed status fills with its colour under a glyph of its own, an icon status is masked into one, and a character
+  // no theme knows stays grey.
+  assert.equal(await status('?').evaluate(el => getComputedStyle(el).getPropertyValue('--status').trim()), await token('--wc-yellow'));
+  assert.match(await status('?').evaluate(el => getComputedStyle(el, '::before').maskImage), /^url\(/);
+  assert.match(await status('>').evaluate(el => getComputedStyle(el).maskImage), /^url\(/);
+  assert.equal(await status('>').evaluate(el => getComputedStyle(el).color), 'rgba(0, 0, 0, 0)');
+  assert.equal(await status('q').evaluate(el => getComputedStyle(el).borderTopColor), bullet);
+  // Every status box is the size of the checkbox beside it.
+  const sizes = await boxes.evaluateAll((els) => els.map((el) => { const { width, height } = el.getBoundingClientRect(); return `${width}x${height}`; }));
+  assert.equal(new Set(sizes).size, 1, `boxes differ in size: ${[...new Set(sizes)].join(', ')}`);
+  // No status is drawn in the theme's blue: in progress and information stay in the marker's grey.
+  assert.equal(await status('i').evaluate(el => getComputedStyle(el).getPropertyValue('--status').trim()), await token('--list-marker'));
+  assert.ok((await status('/').evaluate(el => getComputedStyle(el).backgroundImage)).includes(bullet));
+  // A cancelled item is dimmed and struck through, the item nested in it with it; nothing else is.
+  const cancelled = await lines.evaluateAll((els) => els.filter((el) => el.classList.contains('cm-md-task-cancelled')).map((el) => el.textContent.trim()));
+  assert.deepEqual(cancelled, ['-cancelled', 'nested']);
+  assert.equal(await lines.filter({ hasText: 'cancelled' }).first().evaluate(el => getComputedStyle(el).textDecorationLine), 'line-through');
+  // An ordered item that is a task keeps no number.
+  assert.equal(await lines.filter({ hasText: 'ordered idea' }).locator('.cm-md-list-number').count(), 0);
+  // A click completes an open task and clears any other status.
+  await status('/').click();
+  await until(() => readFileSync(file, 'utf8').includes('- [ ] progress'));
+  await boxes.nth(0).click();
+  await until(() => readFileSync(file, 'utf8').includes('- [x] open'));
+  await boxes.nth(0).click();
+  await until(() => readFileSync(file, 'utf8').includes('- [ ] open'));
+  // The marker a caret line keeps in the source reads as a marker, whatever its status.
+  await lines.filter({ hasText: 'question' }).first().click();
+  const raw = panel.locator('.cm-content span').filter({ hasText: /^\[.\]$/ });
+  await until(async () => (await raw.count()) === 1);
+  assert.equal(await raw.first().evaluate(el => getComputedStyle(el).color), bullet);
   assert.deepEqual(errors, []);
 }));
 

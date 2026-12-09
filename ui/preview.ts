@@ -85,17 +85,27 @@ function listMarkerDOM(prefix: string, marker: HTMLElement, numbered = false) {
 }
 
 class TaskWidget extends WidgetType {
-  constructor(readonly checked: boolean, readonly prefix: string) { super(); }
+  constructor(readonly status: string, readonly prefix: string) { super(); }
   toDOM(view: EditorView) {
-    const box = document.createElement('input');
-    box.type = 'checkbox';
+    // Obsidian counts every character but a space as complete, and a theme draws each status its own way: [ ] and [x]
+    // stay a checkbox, the rest become a box the stylesheet paints.
+    const box = this.status === ' ' || /^[xX]$/.test(this.status) ? document.createElement('input') : document.createElement('span');
     box.className = 'cm-md-task';
-    box.checked = this.checked;
+    if (box instanceof HTMLInputElement) {
+      box.type = 'checkbox';
+      box.checked = this.status !== ' ';
+    } else {
+      box.dataset.task = this.status;
+      box.setAttribute('role', 'checkbox');
+      box.setAttribute('aria-checked', 'true');
+      box.tabIndex = 0;
+      box.textContent = this.status;
+    }
     // The press must not take the caret.
     box.addEventListener('mousedown', (event) => event.preventDefault());
     const tick = () => {
       const at = view.posAtDOM(box);
-      view.dispatch({ changes: { from: at, to: at + 3, insert: this.checked ? '[ ]' : '[x]' } });
+      view.dispatch({ changes: { from: at, to: at + 3, insert: this.status === ' ' ? '[x]' : '[ ]' } });
     };
     box.addEventListener('click', tick);
     // The editor's own keys would eat Space before the box sees it, so the box answers Space itself.
@@ -107,7 +117,7 @@ class TaskWidget extends WidgetType {
     });
     return listMarkerDOM(this.prefix, box);
   }
-  eq(other: TaskWidget) { return other.checked === this.checked && other.prefix === this.prefix; }
+  eq(other: TaskWidget) { return other.status === this.status && other.prefix === this.prefix; }
   ignoreEvent() { return false; }
 }
 
@@ -489,12 +499,19 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
         return false;
       }
       if (name === 'TaskMarker') {
-        const checked = /\[[xX]\]/.test(doc.sliceString(from, to));
+        const status = doc.sliceString(from + 1, to - 1);
         const row = doc.lineAt(from);
         const textStart = row.to - doc.sliceString(to, row.to).replace(/^[ \t]+/, '').length;
         const mark = node.node.parent?.prevSibling;
         const prefix = mark?.name === 'ListMark' && mark.from >= row.from ? doc.sliceString(mark.from, from) : '- ';
-        syntax(from, textStart, new TaskWidget(checked, prefix));
+        syntax(from, textStart, new TaskWidget(status, prefix));
+        // A cancelled item is dimmed and struck through, the items nested in it with it.
+        const item = node.node.parent?.parent;
+        if (status === '-' && item?.name === 'ListItem') {
+          const first = doc.lineAt(item.from).number;
+          const last = doc.lineAt(Math.max(item.from, item.to - 1)).number;
+          for (let l = first; l <= last; l += 1) line(doc.line(l).from, 'cm-md-task-cancelled');
+        }
         return false;
       }
       if (name === 'ListMark') {

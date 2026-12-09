@@ -87,6 +87,12 @@ export function markdownTree(source: string, root: Node, captures: Map<number, s
     return text + source.slice(at, to);
   };
   const inlineAt = (text: string, from: number) => inline(text, (root, captures) => inlineTokens(root, from, captures));
+  // A list item's first content is the paragraph that starts where its marker ends.
+  const startsListItem = (node: Node) => {
+    const item = node.parent?.parent;
+    const marker = item?.type === 'list_item' ? item.firstNamedChild : undefined;
+    return marker?.type.startsWith('list_marker_') === true && node.startIndex === marker.endIndex;
+  };
   const block = (node: Node): SyntaxToken[] => {
     const { type, startIndex: from } = node;
     const end = Math.min(source.length, node.endIndex);
@@ -95,13 +101,20 @@ export function markdownTree(source: string, root: Node, captures: Map<number, s
       return [...source.slice(from, end).matchAll(/>/g)].map(match => ({ name: 'QuoteMark', from: from + match.index, to: from + match.index + 1 }));
     }
     if (type === 'inline' || type === 'pipe_table_cell') {
-      const children = inlineAt(textWithoutPrefixes(node, to), from);
+      const text = textWithoutPrefixes(node, to);
+      // Obsidian marks a task with any single character between the brackets; the grammar only knows [ ] and [x] with
+      // text after them, so the rest are read off the start of a list item's first paragraph.
+      const status = type === 'inline' && startsListItem(node) ? /^\[([^\s[\]]| )\](?=\s|$)/.exec(text)?.[1] : undefined;
+      const after = status === undefined ? from : from + 3;
+      const children = inlineAt(text.slice(after - from), after);
       for (const prefix of node.namedChildren.filter(child => child.type === 'block_continuation').flatMap(block)) {
         const next = children.findIndex(child => child.to > prefix.from);
         if (next < 0) children.push(prefix);
         else if (children[next].from >= prefix.to) children.splice(next, 0, prefix);
       }
-      return [{ name: blockNames[type] ?? 'Inline', from, to, capture: captures.get(node.id), children }];
+      const content = { name: blockNames[type] ?? 'Inline', from: after, to, capture: captures.get(node.id), children };
+      if (status === undefined) return [content];
+      return [{ name: 'Task', from, to: after, children: [{ name: 'TaskMarker', from, to: after, capture: 'text.task' }] }, content];
     }
     if (type.startsWith('list_marker_')) return [{ name: 'ListMark', from, to }];
     if (type.startsWith('task_list_marker_')) return [{ name: 'Task', from, to, children: [{ name: 'TaskMarker', from, to, capture: 'text.task' }] }];
@@ -157,7 +170,11 @@ export function markdownTree(source: string, root: Node, captures: Map<number, s
     }
     const capture = atx || setext ? 'text.title' : captures.get(node.id);
     // Viewport traversal can reach a fence's trailing blank lines only if its enclosing list or quote covers them.
-    return [{ name, from, to: type === 'document' ? source.length : Math.max(to, children.at(-1)?.to ?? to), capture, children }];
+    const token = { name, from, to: type === 'document' ? source.length : Math.max(to, children.at(-1)?.to ?? to), capture, children };
+    // A task marker read off a paragraph's inline stands beside the paragraph, where the grammar puts its own.
+    const [task, ...rest] = children;
+    if (task?.name !== 'Task') return [token];
+    return [task, { ...token, from: task.to, children: rest }];
   };
   const tree = block(root)[0];
   return Promise.all(pending).then(() => tree);

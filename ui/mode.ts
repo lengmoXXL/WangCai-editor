@@ -64,13 +64,14 @@ function canInsertMarkup(state: EditorState, position: number) {
 // The prefix a continuing list/quote line carries; undefined when the line opens no block.
 function continuation(line: Line, increment: boolean) {
   const prefix = /^[ \t]*(?:>[ \t]*)*/.exec(line.text)![0];
-  const marker = /^(?:(\d{1,9})([.)])|([-+*]))([ \t]+)(?:\[[ xX]\]([ \t]+))?/.exec(line.text.slice(prefix.length));
+  const marker = /^(?:(\d{1,9})([.)])|([-+*]))([ \t]+)(?:\[(?:[^\s[\]]| )\]([ \t]+))?/.exec(line.text.slice(prefix.length));
   if (!marker && !prefix.includes('>')) return undefined;
   const content = prefix.length + (marker?.[0].length ?? 0);
   let next = prefix;
   if (marker) {
     const [, number, delimiter, bullet, gap, taskGap] = marker;
     next += (number ? `${Number(number) + (increment ? 1 : 0)}${delimiter}` : bullet) + gap;
+    // Obsidian starts the next task unchecked, whatever status the line carried.
     if (taskGap) next += `[ ]${taskGap}`;
   }
   return { prefix, marker, content, next };
