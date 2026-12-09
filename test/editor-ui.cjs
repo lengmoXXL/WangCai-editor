@@ -58,12 +58,17 @@ const clickFile = (page, file) => page.evaluate((click) => window.wangcai.call('
 
 const pathBox = (scope) => scope.getByRole('textbox', { name: '路径', exact: true });
 
-// A freshly mounted address box stays empty until the workspace directory resolves.
-const goToPath = async (scope, path) => {
+// A freshly mounted address box stays empty until the workspace directory resolves. A caller that has more to do
+// before it presses Enter gets the box it typed into.
+const typePath = async (scope, path) => {
   const box = pathBox(scope).first();
   await box.waitFor();
   await until(async () => (await box.inputValue()) !== '');
   await box.fill(path);
+  return box;
+};
+const goToPath = async (scope, path) => {
+  const box = await typePath(scope, path);
   await box.press('Enter');
 };
 const shows = async (scope, path) => (await pathBox(scope).first().inputValue()) === path;
@@ -234,6 +239,7 @@ module.exports = {
   localMachineState,
   storedHistory,
   clickFile,
+  typePath,
   goToPath,
   shows,
   waitForPath,

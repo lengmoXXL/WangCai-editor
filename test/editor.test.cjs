@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { mkdirSync, statSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { activeLineBox, backButton, clickFile, codeContent, collectErrors, createWorkspace, cursorAt, drawnCloseButtons, drawnLines, editorFocused, editorPanels, editorPlugin, editorTab, editorView, filesColumn, filesPlugin, forwardButton, goToPath, landedOn, lineBoxes, lineShown, lists, machine, notification, openDirectoryButton, openEditorWorkspace, openWorkspaces, refreshButton, selectionClass, selectionMarks, showAfter, showFile, shownPanel, shows, showWritten, storedHistory, viewMenu, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
+const { activeLineBox, backButton, clickFile, codeContent, codeShowing, collectErrors, createWorkspace, cursorAt, drawnCloseButtons, drawnLines, editorFocused, editorPanels, editorPlugin, editorTab, editorView, filesColumn, filesPlugin, forwardButton, goToPath, landedOn, lineBoxes, lineShown, lists, machine, notification, openDirectoryButton, openEditorWorkspace, openWorkspaces, refreshButton, selectionClass, selectionMarks, showAfter, showFile, shownPanel, shows, showWritten, storedHistory, typePath, viewMenu, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
 const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
 
 const firstLine = 'const first = 1;';
@@ -11,6 +11,30 @@ const openVisit = async (page, visit, line) => {
   await clickFile(page, visit);
   await lineShown(page, line);
 };
+
+test('a path typed in the address box survives the workspace being read again', { timeout: 120000 }, () => withWindow('wangcai-editor-address', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'typed.md');
+  writeFileSync(file, '# Typed\n');
+  await openEditorWorkspace(page);
+  const panel = shownPanel(page);
+  const box = await typePath(panel, file);
+  // A query for the workspace has the editor read its directory again, which says so on the page for a moment — shorter
+  // than a poll, so the messages are recorded, the one already on the page included. What is typed stays in the box,
+  // and Enter still goes to the file.
+  const message = await panel.locator('.file-message').elementHandle();
+  await message.evaluate((node) => {
+    window.messages = [node.textContent ?? ''];
+    new MutationObserver(() => {
+      const next = node.textContent ?? '';
+      if (window.messages.at(-1) !== next) window.messages.push(next);
+    }).observe(node, { childList: true, subtree: true, characterData: true });
+  });
+  await page.evaluate(() => window.wangcai.call('publish', 'workspace:query', null));
+  await until(async () => (await page.evaluate(() => window.messages)).includes('正在读取…'));
+  await box.press('Enter');
+  await codeShowing(panel, '# Typed').waitFor();
+  assert.deepEqual(errors, []);
+}));
 
 test('a file link opens as its text, and a path that cannot be read says so', { timeout: 180000 }, () => withWindow('wangcai-editor-open', lists, async ({ home, page, errors }) => {
   const code = join(home, 'sample.ts');

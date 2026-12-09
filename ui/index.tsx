@@ -452,7 +452,7 @@ function EmptyPage({ context, base, navigate, loading, failed, retry, openSearch
         {failed && retry && <button className="editor-icon" aria-label="刷新" title="重新解析工作区" onClick={retry}>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.3 6.7A5.3 5.3 0 1 0 12 12 M13.3 2.7v4h-4" /></svg>
         </button>}
-        {base && openSearch && <button className="editor-icon" aria-label="搜索" title="搜索" onClick={openSearch}><Glass /></button>}
+        {!loading && base && openSearch && <button className="editor-icon" aria-label="搜索" title="搜索" onClick={openSearch}><Glass /></button>}
       </div>
     </header>
     <div className="file-message">
@@ -471,7 +471,9 @@ function Body({ context, navigate, back, forward, openSearch, workspace, loading
   const searchOpen = searching && !comparison && !!searchBase;
   useLayoutEffect(restoreFocus, [key, searchOpen, restoreFocus]);
   return <div className={searchOpen ? 'editor-body searching' : 'editor-body'}>
-    {!file ? <EmptyPage context={context} base={loading ? undefined : workspace} navigate={navigate} loading={loading} failed={scopeFailed} retry={retryScope} openSearch={openSearch} />
+    {/* The workspace stays the base while it is read again, so a path being typed is not lost to the read; the search
+        still waits for a workspace that is there. */}
+    {!file ? <EmptyPage context={context} base={workspace} navigate={navigate} loading={loading} failed={scopeFailed} retry={retryScope} openSearch={openSearch} />
       : comparison
       ? <DiffView key={key} context={context} file={file} uri={comparison} navigate={navigate} back={back} forward={forward} />
       : <FileView key={key} context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} peeking={searchOpen} onRead={onRead} workspace={workspace} workspaceLoading={loading} />}
