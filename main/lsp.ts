@@ -30,6 +30,38 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
   let stopping = false;
   let generation = 0;
 
+  // A path value needs neither escapes nor continuations, so parsing line by line is enough
+  const propertyOf = (text: string, key: string) => {
+    for (const line of text.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('!')) continue;
+      const separator = trimmed.search(/[=:]/);
+      if (separator > 0 && trimmed.slice(0, separator).trim() === key) return trimmed.slice(separator + 1).trim() || undefined;
+    }
+    return undefined;
+  };
+
+  // jdtls imports Gradle with its own JVM and never reads the project's org.gradle.java.home; read it here, in Gradle's order: the user home wins over the project.
+  const gradleJavaHome = async (connection: MachineConnection, root: string) => {
+    const read = async (path: string) => {
+      if (!(await connection.fs.stat(path))) return undefined;
+      return propertyOf(Buffer.from(await connection.fs.readFile(path)).toString('utf8'), 'org.gradle.java.home');
+    };
+    const user = await connection.subprocess.exec('/bin/sh', ['-c', 'printf %s "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"'], { cwd: root });
+    const fromUser = user.code === 0 ? await read(Buffer.from(user.stdout).toString('utf8').trim()) : undefined;
+    return fromUser ?? read(posix.join(root, 'gradle.properties'));
+  };
+
+  const setIfAbsent = (source: unknown, [key, ...rest]: string[], value: unknown): unknown => {
+    const base: Record<string, unknown> = source && typeof source === 'object' ? { ...source } : {};
+    if (rest.length === 0) {
+      if (base[key] === undefined) base[key] = value;
+      return base;
+    }
+    base[key] = setIfAbsent(base[key], rest, value);
+    return base;
+  };
+
   // Only these SDK errors confirm process death. A timeout or disconnect still leaves the process running.
   const nodeRefusal = (error: unknown) =>
     /no longer exists|Process has exited/.test(String((error as Error)?.message ?? error));
@@ -95,8 +127,13 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
       const located = await locate(connection, commands, root);
       if (!located) throw new Error(`未找到 ${commands.map(([program]) => program).join(' / ')}`);
       const executable = located.program.includes('/') ? posix.resolve(root, located.program) : located.program;
+      // A configured JVM wins, and a failed read counts as none declared
+      const gradleHome = language === 'java' ? await gradleJavaHome(connection, root).catch(() => undefined) : undefined;
+      const initializationOptions = gradleHome
+        ? setIfAbsent(override?.initializationOptions, ['settings', 'java', 'import', 'gradle', 'java', 'home'], gradleHome)
+        : override?.initializationOptions;
       // Languages can share a command; what else differs between them still needs a process of its own.
-      const shape = JSON.stringify([override?.env, override?.initializationOptions, override?.settings, override?.diagnostics, override?.timeout]);
+      const shape = JSON.stringify([override?.env, initializationOptions, override?.settings, override?.diagnostics, override?.timeout]);
       const session = `${machineKey(machine)}|${JSON.stringify([executable, ...located.args])}|${root}|${shape}`;
       const existing = sessions.get(session);
       if (existing) return existing.info;
@@ -119,7 +156,7 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
           const process: LspProcess = { session, generation: ++generation };
           const info: LspSession = {
             ...process, server: posix.basename(located.program), root,
-            initializationOptions: override?.initializationOptions, settings: override?.settings,
+            initializationOptions, settings: override?.settings,
             diagnostics: override?.diagnostics, timeout: override?.timeout,
           };
           const running = { ...spawned, handle, info };

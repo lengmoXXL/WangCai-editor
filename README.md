@@ -138,7 +138,7 @@ Markdown 文件默认按实时预览打开，像 Obsidian 那样所见即所得�
 | `root` | 显式的项目根，相对工作区目录（没有工作区时相对文件所在目录）或绝对路径；优先于 `markers` |
 | `env` | 追加给服务进程的环境变量 |
 | `exclude` | 不起服务的路径 glob：`*` 不跨 `/`，`**` 跨 `/`，整条绝对路径参与匹配，写到目录就包含它下面的一切 |
-| `initializationOptions` | 原样作为 `initialize` 的 `initializationOptions` 发给服务 |
+| `initializationOptions` | 作为 `initialize` 的 `initializationOptions` 发给服务；Java 文件会补上 `settings.java.import.gradle.java.home`，取自 `gradle.properties` 的 `org.gradle.java.home`（用户级优先），已写过的键不动 |
 | `settings` | 服务初始化后发一次 `workspace/didChangeConfiguration` |
 | `diagnostics` | 是否显示诊断，默认 `true` |
 | `timeout` | 单次请求的时限（毫秒），默认 10000 |
