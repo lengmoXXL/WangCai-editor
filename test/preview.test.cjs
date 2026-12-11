@@ -9,6 +9,30 @@ const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
 const previewToggle = (page) => page.getByRole('button', { name: '切换实时预览', exact: true });
 const md = (page, cls) => shownPanel(page).locator(`.${cls}`);
 
+// A small solid-colour PNG built byte by byte, so a case has a real picture to load rather than a broken path.
+const { deflateSync, crc32 } = require('node:zlib');
+const pngOf = (w, h, rgb) => {
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const sum = Buffer.alloc(4); sum.writeUInt32BE(crc32(body) >>> 0);
+    return Buffer.concat([len, body, sum]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const raw = Buffer.alloc(h * (1 + w * 3));
+  for (let y = 0; y < h; y++) {
+    const row = y * (1 + w * 3);
+    for (let x = 0; x < w; x++) { const i = row + 1 + x * 3; raw[i] = rgb[0]; raw[i + 1] = rgb[1]; raw[i + 2] = rgb[2]; }
+  }
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0)),
+  ]);
+};
+const loadedPicture = (page) => shownPanel(page).locator('.cm-md-image img').first()
+  .evaluate((el) => el.complete && el.naturalWidth > 0 && el.src.startsWith('data:image/png'));
+
 const body = '# Title\n\nSome **bold** text.\n';
 
 test('rendered Markdown links open files and web addresses from prose and table cells', () => withHome('wangcai-editor-preview-links', lists, async ({ home, open }) => {
@@ -398,6 +422,115 @@ test('alternative task statuses draw their own boxes and toggle like Obsidian', 
   assert.deepEqual(errors, []);
 }));
 
+test('every rendered block starts where the line number gutter ends, and each number sits on the foot of its line’s first text', { timeout: 240000 }, async () => {
+  // A code font larger than the prose makes the number rise to the text rather than drop to it, and a larger prose
+  // font shows whether the rule's row and the gutter follow the font.
+  for (const [name, config] of [['default', undefined], ['large-code', { fontSizes: { markdown: { size: 12, codeSize: 16 } } }], ['large-text', { fontSizes: { markdown: { size: 14 } } }]]) {
+    const tabs = config ? lists.tabs.map((id) => id === editorPlugin ? { id, config } : id) : lists.tabs;
+    await withWindow(`wangcai-editor-preview-gutter-${name}`, { ...lists, tabs }, async ({ home, page, errors }) => {
+      writeFileSync(join(home, 'tall.png'), pngOf(24, 64, [214, 66, 112]));
+      const file = join(home, 'blocks.md');
+      const source = '---\ntitle: look\n---\n\n# Title\n\n## A section heading long enough to wrap onto a second line in a pane this narrow\n\nA paragraph.\n\n> a quote\n\n```ts\nconst x = 1;\n```\n\n| a |\n| - |\n| 1 |\n\n- bullet\n\n![tall](./tall.png)\n\n---\n\ntail\n';
+      await showWritten(page, file, source, 'tail');
+      const panel = shownPanel(page);
+      // Opening the file leaves the caret at its start, inside the frontmatter, which keeps the block from drawing.
+      await lineBoxes(panel).filter({ hasText: 'tail' }).click();
+      await until(async () => (await panel.locator('.cm-md-frontmatter').count()) === 1);
+      await until(async () => (await panel.locator('.cm-md-table').count()) === 1);
+      await until(async () => (await panel.locator('.cm-md-image img').count()) === 1 && loadedPicture(page), { timeout: 30000 });
+      const { gutter, drawn, blocks, gaps, rule, divider, content, row, plain, code, quote, fonts } = await panel.evaluate((el) => {
+        const paint = document.createElement('canvas').getContext('2d');
+        // The baseline of what a node draws: the foot of its box less the descent of the font it is set in.
+        const baseline = (node) => {
+          const range = document.createRange();
+          if (node.nodeType === Node.ELEMENT_NODE) range.selectNodeContents(node);
+          else { range.setStart(node, 0); range.setEnd(node, 1); }
+          const box = range.getBoundingClientRect();
+          if (!box.height) return undefined;
+          const style = getComputedStyle(node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement);
+          paint.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+          return box.bottom - paint.measureText('0').fontBoundingBoxDescent;
+        };
+        // Where a number belongs: on the baseline of the first text the line draws, or on the foot of the picture the
+        // preview drew when the line holds nothing else.
+        const foot = (line) => {
+          const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+          for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+            const at = baseline(text);
+            if (at !== undefined) return at;
+          }
+          const picture = line.querySelector('.cm-md-image img');
+          return picture ? picture.getBoundingClientRect().bottom : undefined;
+        };
+        const numbers = [...el.querySelectorAll('.cm-lineNumbers .cm-gutterElement')];
+        // A number is laid out on its line and then shifted onto the foot of the line's text, so the two are matched
+        // where they are laid out.
+        const ownOf = (line) => numbers.find((number) => Math.abs(number.offsetTop - line.offsetTop) <= 1 && Math.abs(number.offsetHeight - line.offsetHeight) <= 1);
+        const rows = [...el.querySelectorAll('.cm-content > .cm-line')];
+        const drawn = rows.map((line) => {
+          const box = line.getBoundingClientRect();
+          const own = ownOf(line);
+          const at = foot(line);
+          return {
+            left: box.left,
+            // A number the grid hides is not drawn, and a line with neither text nor a picture has nothing to sit on.
+            gap: at !== undefined && own && getComputedStyle(own).visibility !== 'hidden' ? Math.abs(at - baseline(own)) : undefined,
+          };
+        });
+        const padding = (line) => getComputedStyle(line).padding;
+        const ruleLine = el.querySelector('.cm-md-rule-line');
+        const ink = document.createRange();
+        ink.selectNodeContents(ownOf(ruleLine));
+        const ruleBox = ruleLine.querySelector('.cm-md-rule').getBoundingClientRect();
+        const inkBox = ink.getBoundingClientRect();
+        const divider = el.querySelector('.editor-divider');
+        return {
+          gutter: el.querySelector('.cm-lineNumbers').getBoundingClientRect().right,
+          drawn,
+          blocks: [...el.querySelectorAll('.cm-md-table, .cm-md-rule, .cm-md-frontmatter')].map((block) => block.getBoundingClientRect().left),
+          gaps: drawn.map((line) => line.gap).filter((gap) => gap !== undefined),
+          rule: { height: ruleLine.getBoundingClientRect().height, at: (ruleBox.top + ruleBox.bottom) / 2, ink: (inkBox.top + inkBox.bottom) / 2 },
+          divider: { left: divider.getBoundingClientRect().left, justify: getComputedStyle(divider).justifyContent },
+          content: el.querySelector('.cm-content').getBoundingClientRect().right,
+          row: rows.find((line) => line.textContent === 'tail').getBoundingClientRect().height,
+          fonts: { gutter: getComputedStyle(el.querySelector('.cm-lineNumbers')).fontSize, code: getComputedStyle(rows.find((line) => line.matches('.cm-md-codeblock'))).fontSize },
+          plain: rows.filter((line) => !line.matches('.cm-md-codeblock, .cm-md-quote')).map(padding),
+          code: rows.filter((line) => line.matches('.cm-md-codeblock')).map(padding),
+          quote: rows.filter((line) => line.matches('.cm-md-quote')).map(padding),
+        };
+      });
+      // The gutter carries the whole margin: no line and no block drawn by the preview reaches into it. The page
+      // divider carries the margin on the other side, and draws its line on the edge of the text rather than inside
+      // its own box.
+      for (const { left } of drawn) assert.ok(Math.abs(left - gutter) < 0.5, `a line starts at ${left} instead of ${gutter}`);
+      for (const left of blocks) assert.ok(Math.abs(left - gutter) < 0.5, `a block starts at ${left} instead of ${gutter}`);
+      assert.ok(Math.abs(divider.left - content) < 0.5, `the divider starts at ${divider.left} instead of ${content}`);
+      assert.equal(divider.justify, 'flex-start', "the divider's line is drawn on the text's edge");
+      // The numbers are read at the size of the code, which is the file's own size when none is configured.
+      assert.equal(fonts.gutter, fonts.code);
+      // A line the preview does not pad as a block of its own keeps no padding of its own either, while a code block
+      // and a quote are padded as the blocks they are, which CodeMirror's own line padding would otherwise outrank.
+      for (const pad of plain) assert.equal(pad, '0px', `a plain line is padded ${pad}`);
+      assert.deepEqual(code, ['6px 12px 4px', '4px 12px 6px']);
+      assert.deepEqual(quote, ['0px 0px 0px 8px']);
+      // A heading lifts its line, a code block pads it, a heading may wrap, and a picture may stand alone: the number
+      // stays on the foot of the line's first text or picture.
+      assert.ok(gaps.length >= 10, `only ${gaps.length} numbers were measured`);
+      for (const gap of gaps) assert.ok(gap < 1, `a number is ${gap}px off the foot of its line's first text`);
+      // The rule takes a row of its own and no more, and its number is level with it.
+      assert.ok(Math.abs(rule.height - row) < 0.5, `the rule's row is ${rule.height}px against a plain line's ${row}px`);
+      assert.ok(Math.abs(rule.at - rule.ink) < 1, `the rule is at ${rule.at}px and its number's ink centres on ${rule.ink}px`);
+      // The numbers are CodeMirror's own, so switching the preview off takes the shifts back rather than leaving the
+      // source view's numbers drawn where the rendered blocks had put them.
+      await previewToggle(page).click();
+      await until(async () => (await panel.locator('.cm-md-image img').count()) === 0);
+      const left = await panel.evaluate((el) => [...el.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].map((number) => number.style.transform));
+      assert.deepEqual(left.filter(Boolean), []);
+      assert.deepEqual(errors, []);
+    });
+  }
+});
+
 test('ordered list previews count from each list’s first marker', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-list-numbers', lists, async ({ home, page, errors }) => {
   const file = join(home, 'ordered.md');
   const source = '# Lists\n\n> 4. first\n>    continuation\n>\n>    7) nested\n>    7) child\n>\n> 1. [ ] task\n> 1. last\n\n0) zero\n9) next\n';
@@ -545,6 +678,8 @@ test('Markdown code blocks keep their configured font size when edited', { timeo
   const markdownFont = { fontSize: '13px', lineHeight: '20px' };
   assert.deepEqual(await font(codeContent(shownPanel(page))), markdownFont);
   assert.deepEqual(await font(md(page, 'cm-md-code')), markdownFont);
+  // The numbers are read at the size of the code, not of the prose around it.
+  assert.equal(await shownPanel(page).locator('.cm-lineNumbers').evaluate(el => getComputedStyle(el).fontSize), codeFont.fontSize);
 
   await fenced.click();
   const fence = lines.filter({ hasText: '```ts' });
@@ -589,9 +724,10 @@ test('a drag across code lines selects them visibly and copies every line', { ti
   await until(async () => (await md(page, 'cm-md-codeblock-top').count()) > 0);
   const lines = lineBoxes(shownPanel(page));
   const a = await lines.filter({ hasText: 'const a = 1;' }).boundingBox();
-  const b = await lines.filter({ hasText: 'const c = 3;' }).boundingBox();
-  await page.mouse.move(a.x + 5, a.y + a.height / 2);
+  await page.mouse.move(a.x + 1, a.y + a.height / 2);
   await page.mouse.down();
+  // The press turns the block back into its source, which lays its lines out afresh.
+  const b = await lines.filter({ hasText: 'const c = 3;' }).boundingBox();
   await page.mouse.move(b.x + 200, b.y + b.height / 2, { steps: 8 });
   await page.mouse.up();
   await until(async () => (await selectionMarks(shownPanel(page)).count()) > 0);
@@ -608,9 +744,10 @@ test('code lines stay editable text and a drag across them copies every line', {
   const lines = lineBoxes(shownPanel(page));
   const first = lines.filter({ hasText: 'const a = 1;' });
   const a = await first.boundingBox();
-  const b = await lines.filter({ hasText: 'const c = 3;' }).boundingBox();
-  await page.mouse.move(a.x + 5, a.y + a.height / 2);
+  await page.mouse.move(a.x + 1, a.y + a.height / 2);
   await page.mouse.down();
+  // The press turns the block back into its source, which lays its lines out afresh.
+  const b = await lines.filter({ hasText: 'const c = 3;' }).boundingBox();
   await page.mouse.move(b.x + 200, b.y + b.height / 2, { steps: 8 });
   await page.mouse.up();
   await clearClipboard(page);
@@ -629,8 +766,17 @@ test('the caret inside a code block reads it as raw source and leaving renders i
   await until(async () => (await md(page, 'cm-md-codeblock-top').count()) > 0);
   assert.equal(await lineBoxes(shownPanel(page)).filter({ hasText: '```ts' }).count(), 0);
   assert.ok(await md(page, 'cm-md-codeblock').count() > 0);
+  // The source keeps the block's inset, so its text does not slide when the caret enters the block.
+  const textLeft = () => lineBoxes(shownPanel(page)).filter({ hasText: 'const a = 1;' }).evaluate((line) => {
+    const range = document.createRange();
+    range.selectNodeContents(line);
+    return range.getBoundingClientRect().left;
+  });
+  const drawn = await textLeft();
   await lineBoxes(shownPanel(page)).nth(2).click();
   await until(async () => (await lineBoxes(shownPanel(page)).filter({ hasText: '```ts' }).count()) > 0);
+  const source = await textLeft();
+  assert.ok(Math.abs(source - drawn) < 0.5, `the source's text sits at ${source} instead of ${drawn}`);
   assert.equal(await md(page, 'cm-md-codeblock').count(), 0);
   assert.equal(await lineBoxes(shownPanel(page)).filter({ hasText: 'const a = 1;' }).locator('span').count(), 0);
   await lineBoxes(shownPanel(page)).filter({ hasText: 'tail' }).click();
@@ -873,30 +1019,6 @@ test('a page scrolled past the parsed region renders without a click', { timeout
   assert.deepEqual(errors, []);
 }));
 
-// A small solid-colour PNG built byte by byte, so a case has a real picture to load rather than a broken path.
-const { deflateSync, crc32 } = require('node:zlib');
-const pngOf = (w, h, rgb) => {
-  const chunk = (type, data) => {
-    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
-    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
-    const sum = Buffer.alloc(4); sum.writeUInt32BE(crc32(body) >>> 0);
-    return Buffer.concat([len, body, sum]);
-  };
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
-  const raw = Buffer.alloc(h * (1 + w * 3));
-  for (let y = 0; y < h; y++) {
-    const row = y * (1 + w * 3);
-    for (let x = 0; x < w; x++) { const i = row + 1 + x * 3; raw[i] = rgb[0]; raw[i + 1] = rgb[1]; raw[i + 2] = rgb[2]; }
-  }
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0)),
-  ]);
-};
-const loadedPicture = (page) => shownPanel(page).locator('.cm-md-image img').first()
-  .evaluate((el) => el.complete && el.naturalWidth > 0 && el.src.startsWith('data:image/png'));
-
 test('a local image renders as a loaded picture, and a missing one keeps its card', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-image', lists, async ({ home, page, errors }) => {
   writeFileSync(join(home, 'pic.png'), pngOf(24, 16, [214, 66, 112]));
   writeFileSync(join(home, 'my image.png'), pngOf(8, 8, [2, 4, 8]));
@@ -908,12 +1030,13 @@ test('a local image renders as a loaded picture, and a missing one keeps its car
   await until(async () => (await shownPanel(page).locator('.cm-md-image img').count()) > 0 && loadedPicture(page), { timeout: 30000 });
   for (const alt of ['space', 'chart']) await until(() => shownPanel(page).getByRole('img', { name: alt, exact: true }).evaluate(el => el.naturalWidth === 8));
   await until(async () => (await md(page, 'cm-md-image-missing').count()) === 3, { timeout: 30000 });
-  // The image load schedules a CodeMirror measurement on the next animation frame.
+  // The image load schedules a CodeMirror measurement on the next animation frame. A number is laid out on its line
+  // and then shifted onto the foot of the line's text, so the two are compared where they are laid out.
   await until(() => shownPanel(page).locator('.cm-editor').evaluate(editor => {
-    const tops = new Map([...editor.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].map(el => [el.textContent.trim(), el.getBoundingClientRect().top]));
+    const tops = new Map([...editor.querySelectorAll('.cm-lineNumbers .cm-gutterElement')].map(el => [el.textContent.trim(), el.offsetTop]));
     return [...editor.querySelectorAll('.cm-content .cm-line')].every((el, i) => {
       const top = tops.get(String(i + 1));
-      return top !== undefined && Math.abs(top - el.getBoundingClientRect().top) < 3;
+      return top !== undefined && Math.abs(top - el.offsetTop) < 3;
     });
   }));
   // The caret onto the picture's line brings its markdown back as text.

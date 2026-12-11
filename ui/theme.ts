@@ -25,18 +25,21 @@ export function editorTheme({ font, fontSizes }: Settings, path: string, theme =
   };
   const shell = EditorView.theme({
     '&': { height: '100%', color: theme.foreground, backgroundColor: theme.background, fontSize: `${size}px` },
-    '.cm-scroller': { fontFamily: font.family, lineHeight: lineHeight(size) },
+    // The scrollbar's own space is kept whether or not the document is long enough to scroll, so the text does not
+    // change width when it starts to.
+    '.cm-scroller': { fontFamily: font.family, lineHeight: lineHeight(size), scrollbarGutter: 'stable' },
     ...(codeSize !== undefined && {
       '.cm-md-codeblock, .cm-md-codeblock-source': { fontSize: `${codeSize}px`, lineHeight: lineHeight(codeSize) },
     }),
     // These selectors must outrank the Vim and CodeMirror base themes.
     '&.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: theme.selection },
     '&.cm-editor.cm-focused .cm-fat-cursor': { backgroundColor: theme.cursor },
-    '.cm-gutters': { backgroundColor: theme.background, color: theme.muted, border: 'none' },
+    // The numbers are read at the size of the code, which is what the line beside a code line is set in.
+    '.cm-gutters': { backgroundColor: theme.background, color: theme.muted, border: 'none', fontSize: `${codeSize ?? size}px` },
     // The base theme sizes the numbers by a hidden element holding the file's largest round line number, which makes a
-    // short file's gutter narrower than a long one's, and pads them unevenly. Three digits with the same blank on
-    // either side keep the gutter one width for most files and the text one place to start.
-    '&.cm-editor .cm-lineNumbers .cm-gutterElement': { minWidth: '5ch', padding: '0 1ch' },
+    // short file's gutter narrower than a long one's, and pads them unevenly. The same 18px on either side of that
+    // column leaves the blank equal on both sides of the numbers that fill it.
+    '&.cm-editor .cm-lineNumbers .cm-gutterElement': { padding: '0 18px' },
     // Paint below the selection layer so the active line cannot cover selected text.
     '.cm-activeLine': { position: 'relative', backgroundColor: 'transparent' },
     // CodeMirror places the selection layer at z-index -2.

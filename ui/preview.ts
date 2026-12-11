@@ -597,7 +597,10 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
         return false;
       }
       if (name === 'HorizontalRule') {
-        if (!revealed(from, to)) replace(from, to, new RuleWidget());
+        if (!revealed(from, to)) {
+          line(doc.lineAt(from).from, 'cm-md-rule-line');
+          replace(from, to, new RuleWidget());
+        }
         return false;
       }
       if (name === 'EmphasisMark' || name === 'CodeMark' || name === 'StrikethroughMark' || name === 'QuoteMark') {
@@ -692,6 +695,107 @@ const markdownPreviewKeys = keymap.of([
   { key: 'ArrowUp', run: cursorLineUp, shift: selectLineUp },
 ]);
 
+// CodeMirror gives a line's number the height of its whole block, so on a line the preview enlarges, pads or wraps, a
+// number laid out at the top floats off the text. Each one is moved onto the foot of its line's first visual line,
+// which CSS cannot reach from the gutter. A number set larger than the line's text has to rise to meet it, so the
+// shift is a transform and not padding.
+const fontDescents = new Map<string, number>();
+const descentOf = (node: Node) => {
+  const element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement!;
+  const style = getComputedStyle(element);
+  const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  let descent = fontDescents.get(font);
+  if (descent === undefined) {
+    const paint = document.createElement('canvas').getContext('2d')!;
+    paint.font = font;
+    fontDescents.set(font, descent = paint.measureText('0').fontBoundingBoxDescent);
+  }
+  return descent;
+};
+// The baseline of a text node's first character, which is where its line starts; undefined when nothing is drawn.
+const baselineOf = (node: Node) => {
+  const range = document.createRange();
+  if (node.nodeType === Node.ELEMENT_NODE) range.selectNodeContents(node);
+  else { range.setStart(node, 0); range.setEnd(node, Math.min(1, node.textContent!.length)); }
+  const box = range.getBoundingClientRect();
+  return box.height ? box.bottom - descentOf(node) : undefined;
+};
+// The foot of a line's first visual line: the baseline of the first text drawn on it, or, for a line that holds
+// nothing but a picture, the foot of the picture.
+const lineFoot = (line: HTMLElement) => {
+  const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    const foot = baselineOf(text);
+    if (foot !== undefined) return foot;
+  }
+  // CodeMirror draws an image of its own before and after every inline widget, so the picture is told apart by its class.
+  for (const picture of line.querySelectorAll('img:not(.cm-widgetBuffer)')) {
+    const box = picture.getBoundingClientRect();
+    if (box.height) return box.bottom;
+  }
+  return undefined;
+};
+// The shift a number was last given, read back from the transform it carries.
+const shiftOf = (number: HTMLElement) => parseFloat(/translateY\(([-\d.]+)px\)/.exec(number.style.transform)?.[1] ?? '') || 0;
+// The middle of a box, which is where a rule and the number beside it meet.
+const middle = (box: DOMRect) => (box.top + box.bottom) / 2;
+// The ink a number draws, which is what its contents take up rather than its own box.
+const inkOf = (number: HTMLElement) => {
+  const range = document.createRange();
+  range.selectNodeContents(number);
+  return range.getBoundingClientRect();
+};
+// The shift a number needs to sit where it belongs: on the baseline of the first text its line draws, on the foot of
+// the picture when the line holds nothing else, or level with the rule the preview draws. Undefined when the line
+// gives it nothing to sit on. The number is drawn where the shift it was given last time put it, so that much is
+// added back.
+const shiftFor = (line: HTMLElement, number: HTMLElement) => {
+  const rule = line.querySelector<HTMLElement>('.cm-md-rule');
+  if (rule) return middle(rule.getBoundingClientRect()) - middle(inkOf(number)) + shiftOf(number);
+  const foot = lineFoot(line);
+  const drawn = baselineOf(number);
+  return foot === undefined || drawn === undefined ? undefined : foot - drawn + shiftOf(number);
+};
+const numberBaselines = ViewPlugin.fromClass(class {
+  private queued = false;
+  private gone = false;
+  constructor(private view: EditorView) { this.queue(); }
+  update() { this.queue(); }
+  private queue() {
+    if (this.queued) return;
+    this.queued = true;
+    this.view.requestMeasure({
+      read: (view) => {
+        this.queued = false;
+        const shifts = new Map<HTMLElement, number>();
+        // A measure asked for before the preview was switched off still runs; the numbers it would shift are gone.
+        if (this.gone) return shifts;
+        // A number is matched to its line by where both are laid out, which the shift it carries does not move.
+        const numbers = [...view.dom.querySelectorAll<HTMLElement>('.cm-lineNumbers .cm-gutterElement')];
+        for (const line of view.dom.querySelectorAll<HTMLElement>('.cm-content > .cm-line')) {
+          const own = numbers.find((number) => Math.abs(number.offsetTop - line.offsetTop) <= 1 && Math.abs(number.offsetHeight - line.offsetHeight) <= 1);
+          if (!own) continue;
+          const shift = shiftFor(line, own);
+          if (shift !== undefined) shifts.set(own, shift);
+        }
+        return shifts;
+      },
+      write: (shifts, view) => {
+        for (const number of view.dom.querySelectorAll<HTMLElement>('.cm-lineNumbers .cm-gutterElement')) {
+          const shift = shifts.get(number) ?? 0;
+          number.style.transform = shift ? `translateY(${shift}px)` : '';
+        }
+      },
+    });
+  }
+  // The numbers are CodeMirror's own elements, which outlive this plugin when the preview is switched off, so the
+  // shifts they were given are taken back.
+  destroy() {
+    this.gone = true;
+    for (const number of this.view.dom.querySelectorAll<HTMLElement>('.cm-lineNumbers .cm-gutterElement')) number.style.transform = '';
+  }
+});
+
 export function markdownPreview(context: UiContext, file: FileClick, navigate: (file: FileClick) => void) {
   const images = new Map<string, Promise<string>>();
   const base = directoryOf(file);
@@ -746,6 +850,6 @@ export function markdownPreview(context: UiContext, file: FileClick, navigate: (
     dom.addEventListener('keydown', event => { if (event.key === 'Enter') follow(event); }, capture);
     return { destroy: () => events.abort() };
   });
-  return [previewDecorations, followLinks, markdownPreviewKeys, tableGutter, EditorView.lineWrapping,
+  return [previewDecorations, followLinks, markdownPreviewKeys, tableGutter, numberBaselines, EditorView.lineWrapping,
     previewImageSource.of(loadImage), imageLayout.of([])];
 }

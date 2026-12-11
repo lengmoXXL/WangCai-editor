@@ -9,7 +9,7 @@
 .editor-page-row { position: relative; flex: 1; min-height: 0; display: flex; }
 .editor-page-row > .editor-code { flex: 1; min-width: 0; }
 .editor-page-row.previewing .cm-content { max-width: var(--content-width); }
-.editor-divider { position: absolute; top: 0; bottom: 0; left: var(--page-width); width: 4px; display: flex; justify-content: center; cursor: col-resize; touch-action: none; }
+.editor-divider { position: absolute; top: 0; bottom: 0; left: var(--page-width); width: 4px; display: flex; justify-content: flex-start; cursor: col-resize; touch-action: none; }
 .editor-divider::before { content: ''; align-self: stretch; width: 1px; background: var(--wc-border); }
 .editor-divider:hover::before, .editor-divider:focus-visible::before { background: var(--wc-accent); }
 .editor-divider:focus-visible { outline: none; }
@@ -45,14 +45,27 @@
 .cm-md-code { padding: 1px 4px; background: var(--wc-overlay); border-radius: 3px; }
 .cm-md-link { color: var(--wc-cyan); text-decoration: underline; text-underline-offset: 2px; }
 a.cm-md-link { cursor: pointer; }
-.cm-md-quote { border-left: 2px solid var(--wc-accent); padding-left: 8px; background: color-mix(in srgb, var(--wc-accent) 8%, transparent); color: var(--wc-muted); font-style: italic; }
-.cm-md-codeblock { background: var(--wc-overlay); border-left: 1px solid var(--wc-border); border-right: 1px solid var(--wc-border); padding: 0 12px; }
-.cm-md-codeblock-top { border-top: 1px solid var(--wc-border); border-radius: 2px 2px 0 0; padding-top: 6px; }
-.cm-md-codeblock-lang { border-bottom: 1px solid var(--wc-border); padding-bottom: 4px; }
-.cm-md-codeblock-start { padding-top: 4px; }
-.cm-md-codeblock-bottom { border-bottom: 1px solid var(--wc-border); border-radius: 0 0 2px 2px; padding-bottom: 6px; }
+/* The gutter's padding is the whole margin to the text and the page divider the whole margin on the other side, so a
+   line's own padding goes: the text runs from the one to the other. The lines the preview pads as blocks of their own
+   — a code block, its source and a quote — keep that padding, which lies inside the block rather than in either
+   margin; their rules name the line class as well, since CodeMirror's own line padding would otherwise outrank them. */
+.cm-line:not(.cm-md-codeblock):not(.cm-md-codeblock-source):not(.cm-md-quote) { padding: 0; }
+.cm-editor .cm-line.cm-md-quote { border-left: 2px solid var(--wc-accent); padding: 0 0 0 8px; background: color-mix(in srgb, var(--wc-accent) 8%, transparent); color: var(--wc-muted); font-style: italic; }
+.cm-editor .cm-line.cm-md-codeblock { background: var(--wc-overlay); border-left: 1px solid var(--wc-border); border-right: 1px solid var(--wc-border); padding: 0 12px; }
+.cm-editor .cm-line.cm-md-codeblock-top { border-top: 1px solid var(--wc-border); border-radius: 2px 2px 0 0; padding-top: 6px; }
+.cm-editor .cm-line.cm-md-codeblock-lang { border-bottom: 1px solid var(--wc-border); padding-bottom: 4px; }
+.cm-editor .cm-line.cm-md-codeblock-start { padding-top: 4px; }
+.cm-editor .cm-line.cm-md-codeblock-bottom { border-bottom: 1px solid var(--wc-border); border-radius: 0 0 2px 2px; padding-bottom: 6px; }
+/* The block's source keeps the block's inset, so its text does not slide when the caret enters the block: the border
+   the block draws on its left is kept as well, in a colour that draws nothing. */
+.cm-editor .cm-line.cm-md-codeblock-source { padding: 0 12px; border-left: 1px solid transparent; }
 .cm-md-code-lang { color: var(--wc-muted); font-size: 0.85em; }
-.cm-md-rule { height: 0; border-top: 1px solid var(--wc-border); margin: 6px 0; }
+/* The rule's line is a row of exactly one line, whatever the font: the buffers CodeMirror draws beside the widget take
+   no height, and the rule itself is the line's only content, drawn at the middle of the row. The line class is named
+   as well, since CodeMirror's own line display would otherwise outrank it. */
+.cm-editor .cm-line.cm-md-rule-line { display: flex; align-items: center; min-height: 1lh; }
+.cm-md-rule-line .cm-widgetBuffer { height: 0; }
+.cm-md-rule { flex: 1; height: 0; border-top: 1px solid var(--wc-border); margin: 0; }
 .cm-md-image { display: inline-block; max-width: 100%; vertical-align: middle; }
 .cm-md-image img { display: block; max-width: 100%; border-radius: 5px; border: 1px solid var(--wc-border); }
 .cm-md-image-local { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--wc-border); border-left: 2px solid var(--wc-magenta); border-radius: 4px; background: var(--wc-overlay); }

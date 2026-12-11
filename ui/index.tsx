@@ -321,8 +321,13 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
     page.addEventListener('focus', leaveInsert);
     return () => page.removeEventListener('focus', leaveInsert);
   }, []);
-  // Cap the content width while keeping the scrollbar at the pane edge.
-  const room = () => Math.max(0, row.current!.clientWidth - divider.current!.offsetWidth);
+  // Cap the content width while keeping the scrollbar at the pane edge. The scroller's own scrollbar takes from the
+  // pane before the text can, so the page cannot be wider than what it leaves.
+  const room = () => {
+    const scroller = element.current!.querySelector<HTMLElement>('.cm-scroller');
+    const bar = scroller ? scroller.offsetWidth - scroller.clientWidth : 0;
+    return Math.max(0, row.current!.clientWidth - divider.current!.offsetWidth - bar);
+  };
   const pageWidth = () => parseFloat(row.current!.style.getPropertyValue('--page-width'));
   const paint = (width: number) => {
     const painted = Math.min(room(), Math.max(minPageWidth, Math.round(width)));
