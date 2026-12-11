@@ -33,6 +33,10 @@ export function editorTheme({ font, fontSizes }: Settings, path: string, theme =
     '&.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: theme.selection },
     '&.cm-editor.cm-focused .cm-fat-cursor': { backgroundColor: theme.cursor },
     '.cm-gutters': { backgroundColor: theme.background, color: theme.muted, border: 'none' },
+    // The base theme sizes the numbers by a hidden element holding the file's largest round line number, which makes a
+    // short file's gutter narrower than a long one's, and pads them unevenly. Three digits with the same blank on
+    // either side keep the gutter one width for most files and the text one place to start.
+    '&.cm-editor .cm-lineNumbers .cm-gutterElement': { minWidth: '5ch', padding: '0 1ch' },
     // Paint below the selection layer so the active line cannot cover selected text.
     '.cm-activeLine': { position: 'relative', backgroundColor: 'transparent' },
     // CodeMirror places the selection layer at z-index -2.

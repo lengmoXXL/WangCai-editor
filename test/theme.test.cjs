@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { clickFile, lists, machine, showWritten, shownPanel, codeContent, dirtyMark, typeInto } = require('./editor-ui.cjs');
+const { clickFile, lists, machine, showWritten, showFile, shownPanel, codeContent, dirtyMark, typeInto } = require('./editor-ui.cjs');
 const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
 
 // What the text is actually painted in, read off the view that is on screen rather than from the theme it was handed.
@@ -67,5 +67,28 @@ test('a switch of theme recolours the view already on screen', { timeout: 180000
   assert.equal(back.pane, dark.pane, 'switching back restores the pane');
   assert.equal(back.text, dark.text);
   assert.match(await codeContent(shownPanel(page)).innerText(), /UNSAVED/);
+  assert.deepEqual(errors, []);
+}));
+
+test('the line number gutter is one width for one- and three-digit files, with even padding', { timeout: 180000 }, () => withWindow('wangcai-editor-gutter', lists, async ({ home, page, errors }) => {
+  const body = (name, lines) => Array.from({ length: lines }, (_, i) => `${name} line ${i + 1}`).join('\n') + '\n';
+  const [first, ...rest] = [['short.txt', 9], ['long.txt', 250], ['huge.txt', 12345]];
+  const gutter = () => shownPanel(page).locator('.cm-lineNumbers').evaluate((el) => {
+    const style = getComputedStyle(el.querySelector('.cm-gutterElement'));
+    return { width: el.getBoundingClientRect().width, left: parseFloat(style.paddingLeft), right: parseFloat(style.paddingRight) };
+  });
+  // The first file opens the editor; the rest are written and opened through its address box.
+  await showWritten(page, join(home, first[0]), body(...first), `${first[0]} line 1`);
+  const measured = [await gutter()];
+  for (const [name, lines] of rest) {
+    const file = join(home, name);
+    writeFileSync(file, body(name, lines));
+    await showFile(shownPanel(page), file, `${name} line 1`);
+    measured.push(await gutter());
+  }
+  // A short file's numbers sit in the same column as a three-digit file's, so the text starts in one place.
+  assert.equal(measured[0].width, measured[1].width);
+  assert.ok(measured[2].width > measured[1].width, 'a five-digit file still widens the gutter');
+  for (const { left, right } of measured) assert.equal(left, right, 'the numbers are padded the same on both sides');
   assert.deepEqual(errors, []);
 }));
