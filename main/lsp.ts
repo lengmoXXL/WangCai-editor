@@ -8,12 +8,14 @@ type LanguageServer = { commands: string[][]; markers: string[] };
 
 const typescript = { commands: [['typescript-language-server', '--stdio']], markers: ['tsconfig.json', 'jsconfig.json', 'package.json'] };
 const clangd = { commands: [['clangd']], markers: ['compile_commands.json', '.clangd', 'CMakeLists.txt'] };
+const jvmMarkers = ['pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'];
 const languageServers: Record<string, LanguageServer> = {
   typescript: typescript, javascript: typescript, typescriptreact: typescript, javascriptreact: typescript,
   go: { commands: [['gopls']], markers: ['go.mod', 'go.work'] },
   rust: { commands: [['rust-analyzer']], markers: ['Cargo.toml'] },
   c: clangd, cpp: clangd,
-  java: { commands: [['jdtls']], markers: ['pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'] },
+  java: { commands: [['jdtls']], markers: jvmMarkers },
+  kotlin: { commands: [['intellij-server', '--stdio'], ['kotlin-lsp', '--stdio']], markers: jvmMarkers },
   python: { commands: [['pyright-langserver', '--stdio'], ['pylsp']], markers: ['pyproject.toml', 'setup.py', 'requirements.txt'] },
   shell: { commands: [['bash-language-server', 'start']], markers: [] },
   markdown: { commands: [['markdown-oxide']], markers: ['.obsidian'] },

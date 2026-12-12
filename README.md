@@ -150,6 +150,7 @@ Markdown 文件默认按实时预览打开，像 Obsidian 那样所见即所得�
 | `rust` | `rust-analyzer` | `Cargo.toml` |
 | `c` `cpp` | `clangd` | `compile_commands.json` `.clangd` `CMakeLists.txt` |
 | `java` | `jdtls` | `pom.xml` `build.gradle` `build.gradle.kts` `settings.gradle` `settings.gradle.kts` |
+| `kotlin` | `intellij-server --stdio`，没有就用 `kotlin-lsp --stdio` | `pom.xml` `build.gradle` `build.gradle.kts` `settings.gradle` `settings.gradle.kts` |
 | `python` | `pyright-langserver --stdio`，没有就用 `pylsp` | `pyproject.toml` `setup.py` `requirements.txt` |
 | `shell` | `bash-language-server start` | 无 |
 | `markdown` | `markdown-oxide` | `.obsidian` |
