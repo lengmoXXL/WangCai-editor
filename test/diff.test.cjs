@@ -470,8 +470,9 @@ test('a large comparison marks only changed lines, not one crude block', { timeo
   await clickFile(page, { type: 'file', machine, path: `git://${file}@:index~:worktree` });
   await forceReading(page, '双栏');
   await until(() => page.locator(`${diffHost} .cm-mergeView`).count().then(n => n > 0));
-  // Scroll into the changed region: the one unchanged line there must not be painted as changed.
-  await page.evaluate(() => { document.querySelector('.editor-diff .cm-mergeView').scrollTop = 9800; });
+  // Scroll into the changed region: the one unchanged line there must not be painted as changed. The pane is asked for
+  // the line rather than scrolled to a place, since where the merge view puts a line depends on how it has chunked.
+  await page.keyboard.type('500G');
   await lineShown(page, sideB, 'const line500 = 500;');
   const marked = await page.evaluate((sel) => {
     const line = [...document.querySelectorAll(`${sel} .cm-line`)].find(l => l.textContent.includes('const line500 = 500;'));
