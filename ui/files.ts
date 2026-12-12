@@ -126,7 +126,6 @@ function mergeDiskChanges(base: DiskRevision, local: string, disk: string, exter
 class FileBuffer {
   text?: string;
   error = '';
-  // The preview draws this file instead of the editor.
   forPreview = false;
   // A failed write keeps the dirty mark; this tells the header to say why it stays.
   writeFailed = false;
@@ -281,79 +280,86 @@ class FileBuffer {
   }
 
   private async readDisk() {
-    let content: string;
+    let result: ReadResult;
     try {
-      const result = await this.context.ui.request<ReadResult>('read', this.file);
-      if (!('text' in result)) {
-        // A file the preview draws, one that is gone, or one that will never be text takes its page with it; edits still unsaved stay.
-        if (!('reason' in result) && !this.dirty) { this.text = undefined; this.raw = undefined; this.disk = undefined; this.bom = ''; this.endings = ['\n']; }
-        if ('preview' in result) { this.forPreview = true; this.changed(); return; }
-        this.failed('missing' in result ? '文件不存在' : 'reason' in result ? result.reason : result.notText);
-        return;
-      }
-      this.bom = result.text.startsWith('\uFEFF') ? '\uFEFF' : '';
-      content = result.text.slice(this.bom.length);
+      result = await this.context.ui.request<ReadResult>('read', this.file);
     } catch (error) {
       this.failed(`读取失败：${reasonOf(error)}`);
       return;
     }
+    if (!('text' in result)) {
+      // A failed read alone cannot confirm deletion. Even a confirmed deletion must preserve unsaved edits.
+      if (!('reason' in result) && !this.dirty) {
+        this.text = undefined;
+        this.raw = undefined;
+        this.disk = undefined;
+        this.bom = '';
+        this.endings = ['\n'];
+      }
+      if ('preview' in result) {
+        this.forPreview = true;
+        this.changed();
+        return;
+      }
+      this.failed('missing' in result ? '文件不存在' : 'reason' in result ? result.reason : result.notText);
+      return;
+    }
+    this.bom = result.text.startsWith('\uFEFF') ? '\uFEFF' : '';
     this.error = '';
     this.forPreview = false;
     this.writeFailed = false;
     this.subscription?.retry();
-    const before = this.disk;
-    const next = content.replace(/\r\n?/g, '\n');
-    // A read that includes the unacknowledged write lets us replay just the edits made since it.
-    const attempted = this.unconfirmed;
-    let base = before, external: ChangeSet | undefined;
-    if (before && attempted && content !== before.raw) {
-      if (content === attempted.raw) base = attempted;
-      else {
-        const sinceWrite = diskChanges(attempted.raw, content);
-        if (preservesWrite(before.raw, attempted.raw, content, attempted.written, sinceWrite)) {
-          base = attempted;
-          external = sinceWrite;
-        } else {
-          external = diskChanges(before.raw, content);
-          const merged = mergeLines(before.raw, attempted.raw, content, attempted.written, external);
-          if (withEndings(merged.text, merged.endings) === content) {
-            base = attempted;
-            external = sinceWrite;
-          }
-        }
-      }
-    }
-    if (base?.raw === content) this.disk = base;
-    else {
-      const merged = base && this.raw !== undefined && this.raw !== base.raw && this.raw !== content
-        ? mergeDiskChanges(base, this.raw, content, external ?? diskChanges(base.raw, content)) : undefined;
-      const text = merged?.text ?? next;
-      const raw = merged?.raw ?? content;
-      const endings = merged?.endings ?? lineEndings(raw, this.endings[0]);
-      if (this.raw !== undefined) {
-        const incoming = merged?.incoming ?? diskChanges(this.raw, raw);
-        if (text !== this.text) this.sendChanges(incoming);
-        // An unchanged LF after a bare CR was written as CRLF to retain the empty line.
-        if (this.raw.includes('\r\r\n') && raw.includes('\r\r\n')) {
-          const oldDoc = Text.of(this.text!.split('\n')), doc = Text.of(text.split('\n'));
-          const back = incoming.invertedDesc;
-          for (let row = 1; row < endings.length; row++) {
-            if (endings[row - 1] !== '\r' || endings[row] !== '\r\n') continue;
-            const line = doc.line(row + 1);
-            if (line.length) continue;
-            const pos = back.mapPos(line.to, 1, MapMode.TrackAfter);
-            if (pos !== null && this.endings[oldDoc.lineAt(pos).number - 1] === '\n') endings[row] = '\n';
-          }
-        }
-      }
-      this.text = text;
-      this.endings = endings;
-      this.raw = raw;
-      this.disk = { raw: content, edits: merged?.edits ?? ChangeSet.empty(next.length) };
-    }
+    this.applyDisk(result.text.slice(this.bom.length));
     this.unconfirmed = undefined;
     this.changed();
     await this.write();
+  }
+
+  private baseFor(content: string) {
+    const { disk, unconfirmed } = this;
+    if (!disk || !unconfirmed || content === disk.raw) return { base: disk };
+    // A read that includes the unacknowledged write lets us replay just the edits made since it.
+    if (content === unconfirmed.raw) return { base: unconfirmed };
+    const sinceWrite = diskChanges(unconfirmed.raw, content);
+    if (!preservesWrite(disk.raw, unconfirmed.raw, content, unconfirmed.written, sinceWrite)) {
+      const external = diskChanges(disk.raw, content);
+      const merged = mergeLines(disk.raw, unconfirmed.raw, content, unconfirmed.written, external);
+      if (withEndings(merged.text, merged.endings) !== content) return { base: disk, external };
+    }
+    return { base: unconfirmed, external: sinceWrite };
+  }
+
+  private applyDisk(content: string) {
+    const { base, external } = this.baseFor(content);
+    if (base?.raw === content) {
+      this.disk = base;
+      return;
+    }
+    const merged = base && this.raw !== undefined && this.raw !== base.raw && this.raw !== content
+      ? mergeDiskChanges(base, this.raw, content, external ?? diskChanges(base.raw, content)) : undefined;
+    const text = merged?.text ?? content.replace(/\r\n?/g, '\n');
+    const raw = merged?.raw ?? content;
+    const endings = merged?.endings ?? lineEndings(raw, this.endings[0]);
+    if (this.raw !== undefined) {
+      const incoming = merged?.incoming ?? diskChanges(this.raw, raw);
+      if (text !== this.text) this.sendChanges(incoming);
+      // An unchanged LF after a bare CR was written as CRLF to retain the empty line.
+      if (this.raw.includes('\r\r\n') && raw.includes('\r\r\n')) {
+        const oldDoc = Text.of(this.text!.split('\n')), doc = Text.of(text.split('\n'));
+        const back = incoming.invertedDesc;
+        for (let row = 1; row < endings.length; row++) {
+          if (endings[row - 1] !== '\r' || endings[row] !== '\r\n') continue;
+          const line = doc.line(row + 1);
+          if (line.length) continue;
+          const pos = back.mapPos(line.to, 1, MapMode.TrackAfter);
+          if (pos !== null && this.endings[oldDoc.lineAt(pos).number - 1] === '\n') endings[row] = '\n';
+        }
+      }
+    }
+    this.text = text;
+    this.endings = endings;
+    this.raw = raw;
+    this.disk = { raw: content, edits: merged?.edits ?? ChangeSet.empty(text.length) };
   }
 }
 
