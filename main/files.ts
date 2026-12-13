@@ -2,7 +2,8 @@ import { posix } from 'node:path';
 import { workspaceAlias, type MachineConnection, type FileChanges } from '@lengmoxxl/sdk';
 import type { MainContext } from '@lengmoxxl/sdk/channel';
 import { fileKey, type FileClick, type ImageBytes, type ReadResult } from '../shared';
-import type { machineAccess } from './machines';
+import { findRoot, type machineAccess } from './machines';
+import { listFiles } from './search';
 
 // SDK writes rename a staging file over the destination. Reads and watches follow the same link chain.
 async function fileDestination(connection: MachineConnection, path: string, links?: Set<string>) {
@@ -146,6 +147,39 @@ export function registerFiles(context: MainContext, { withConnection }: ReturnTy
       const bytes = await connection.fs.readFile(path);
       if (bytes.byteLength > imageCeiling) throw new Error('图片过大，无法预览');
       return { mime, data: Buffer.from(bytes).toString('base64') };
+    })));
+  // A wiki link names a note the way Obsidian does: from the vault root, or by name anywhere in the vault when the
+  // path does not name a file. The vault is the nearest directory above the note holding .obsidian or .git.
+  handlers.push(context.ui.handle('resolve-wiki', ({ machine, base, target, subpath }: { machine: FileClick['machine']; base: string; target: string; subpath?: string }): Promise<{ path: string; line?: number } | null> =>
+    withConnection(machine, async (connection) => {
+      const root = await findRoot(connection, posix.dirname(base), ['.obsidian']);
+      const named = target.replace(/\.md$/i, '');
+      // A link with no target names the note it sits in.
+      let path: string | undefined = target ? undefined : base;
+      for (const candidate of /\.md$/i.test(target) ? [target] : [target, `${target}.md`]) {
+        const at = posix.resolve(root, candidate);
+        const stat = await connection.fs.stat(at);
+        if (stat && !stat.isDirectory) { path = at; break; }
+      }
+      if (!path) {
+        // rg's globs are case-sensitive and read names as patterns, so the vault is listed and matched by name here.
+        const files = await listFiles(connection, root, []);
+        const key = posix.basename(named).toLowerCase();
+        const same = files.filter((file) => posix.basename(file).toLowerCase().replace(/\.md$/, '') === key);
+        path = same.sort((a, b) => a.length - b.length || a.localeCompare(b))[0];
+      }
+      if (!path) return null;
+      let line: number | undefined;
+      if (subpath) {
+        const rows = Buffer.from(await connection.fs.readFile(path)).toString('utf8').split(/\r?\n/);
+        const block = subpath.startsWith('^') && subpath.length > 1 ? subpath.slice(1) : undefined;
+        const heading = block ? undefined : subpath.split('#').filter(Boolean).pop();
+        const at = block
+          ? rows.findIndex((row) => new RegExp(`\\^${block}(?![\\w-])`).test(row))
+          : heading ? rows.findIndex((row) => /^#{1,6}\s+(.+?)\s*$/.exec(row)?.[1].toLowerCase() === heading.toLowerCase()) : -1;
+        if (at >= 0) line = at + 1;
+      }
+      return { path, line };
     })));
   handlers.push(context.ui.handle('write', ({ machine, path, text }: { machine: FileClick['machine']; path: string; text: string }) =>
     withConnection(machine, async connection => {

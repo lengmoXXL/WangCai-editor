@@ -10,6 +10,21 @@ import { directoryOf, type FileClick, type ImageBytes } from '../shared';
 // Markdown image paths refer to the machine hosting the file.
 type PreviewImageSource = (url: string) => Promise<string>;
 const previewImageSource = Facet.define<PreviewImageSource>();
+// A wiki embed's picture, resolved against the vault by the main process and read as a data URL.
+type WikiSource = (target: string) => Promise<string>;
+const previewWikiSource = Facet.define<WikiSource>();
+// What the parser does not know: Obsidian's wiki links and embeds, read off the text outside code and links.
+const wikiLink = /(!?)\[\[([^[\]\n]*)\]\]/g;
+const wikiPicture = /\.(png|jpe?g|gif|svg|webp|bmp|avif|ico)$/i;
+const wikiOpaque = new Set(['FencedCode', 'CodeBlock', 'InlineCode', 'html_block']);
+// The inside of a wiki link: the alias after the first pipe, the heading chain after the first hash.
+const wikiParts = (inner: string) => {
+  const pipe = inner.indexOf('|');
+  const alias = pipe < 0 ? undefined : inner.slice(pipe + 1).trim();
+  const head = (pipe < 0 ? inner : inner.slice(0, pipe)).trim();
+  const hash = head.indexOf('#');
+  return { alias, head, target: (hash < 0 ? head : head.slice(0, hash)).trim(), subpath: hash < 0 ? undefined : head.slice(hash + 1) };
+};
 // Short documents fill the pane even when an image grows. A theme change forces CodeMirror to measure individual lines.
 const imageLayout = new Compartment();
 const imageTheme = EditorView.theme({});
@@ -23,7 +38,7 @@ class RuleWidget extends WidgetType {
 }
 
 class ImageWidget extends WidgetType {
-  constructor(readonly alt: string, readonly url: string, readonly source: PreviewImageSource) { super(); }
+  constructor(readonly alt: string, readonly url: string, readonly source: PreviewImageSource, readonly size?: { width?: number; height?: number }) { super(); }
   toDOM(view: EditorView) {
     const wrap = document.createElement('span');
     wrap.className = 'cm-md-image';
@@ -31,6 +46,8 @@ class ImageWidget extends WidgetType {
       const img = document.createElement('img');
       img.alt = this.alt;
       img.loading = 'lazy';
+      if (this.size?.width) img.style.width = `${this.size.width}px`;
+      if (this.size?.height) img.style.height = `${this.size.height}px`;
       img.addEventListener('load', () => {
         if (img.isConnected) view.dispatch({ effects: imageLayout.reconfigure(imageLayout.get(view.state) === imageTheme ? [] : imageTheme) });
       });
@@ -62,7 +79,23 @@ class ImageWidget extends WidgetType {
       });
     return wrap;
   }
-  eq(other: ImageWidget) { return other.alt === this.alt && other.url === this.url; }
+  eq(other: ImageWidget) { return other.alt === this.alt && other.url === this.url && other.size?.width === this.size?.width && other.size?.height === this.size?.height; }
+  ignoreEvent() { return false; }
+}
+
+// A wiki link reads as the text Obsidian shows for it: the alias, or the target with its heading chain joined by " > ".
+class WikiLinkWidget extends WidgetType {
+  constructor(readonly target: string, readonly subpath: string | undefined, readonly title: string) { super(); }
+  toDOM() {
+    const el = document.createElement('a');
+    el.className = 'cm-md-link cm-md-wiki';
+    el.draggable = false;
+    el.dataset.wikiTarget = this.target;
+    if (this.subpath) el.dataset.wikiSubpath = this.subpath;
+    el.textContent = this.title;
+    return el;
+  }
+  eq(other: WikiLinkWidget) { return other.target === this.target && other.subpath === this.subpath && other.title === this.title; }
   ignoreEvent() { return false; }
 }
 
@@ -426,10 +459,12 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
     return links.get(referenceKey(label));
   };
   const loadImage = state.facet(previewImageSource)[0];
+  const wiki = state.facet(previewWikiSource)[0];
   const active = activeLines(state);
   const revealed = (from: number, to: number) => rangeRevealed(active, doc, from, to);
 
   const ranges: Range<Decoration>[] = [];
+  const opaque: { from: number; to: number }[] = [];
   const mark = (from: number, to: number, cls: string, href?: string) => {
     if (from < to) ranges.push({ from, to, value: Decoration.mark(href
       ? { class: cls, tagName: 'a', attributes: { href, draggable: 'false' } }
@@ -453,6 +488,29 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
     if (!revealed(from, to)) replace(from, to, widget);
   };
   const line = (pos: number, cls: string) => ranges.push({ from: pos, to: pos, value: Decoration.line({ class: cls }) });
+  // A wiki link reads as the text Obsidian shows for it; an embed draws the picture it names, at the size its alias
+  // gives. A note transclusion is left as source.
+  const wikiReplace = (start: number, end: number, embed: boolean, inner: string) => {
+    const { alias, head, target, subpath } = wikiParts(inner);
+    if (!target && !subpath) return;
+    if (embed) {
+      const size = alias && /^(\d+)(?:x(\d+))?$/.exec(alias);
+      if (wikiPicture.test(target)) replace(start, end, new ImageWidget(target, target, wiki, size ? { width: +size[1], height: size[2] ? +size[2] : undefined } : undefined));
+      return;
+    }
+    replace(start, end, new WikiLinkWidget(target, subpath, alias || head.split('#').filter(Boolean).join(' > ')));
+  };
+  // Wiki spans are read off the text before the tree is walked: the parser sees the inside of a wiki link as a
+  // reference link, and those marks must not draw over what Obsidian's syntax replaces.
+  const spans: { start: number; end: number; embed: boolean; inner: string; escaped: boolean }[] = [];
+  for (let l = doc.lineAt(from).number; l <= doc.lineAt(to).number; l++) {
+    const row = doc.line(l);
+    wikiLink.lastIndex = 0;
+    for (let m = wikiLink.exec(row.text); m; m = wikiLink.exec(row.text)) {
+      spans.push({ start: row.from + m.index, end: row.from + m.index + m[0].length, embed: m[1] === '!', inner: m[2], escaped: row.text[m.index - 1] === '\\' });
+    }
+  }
+  const inWiki = (pos: number) => spans.some((s) => s.start <= pos && pos < s.end);
 
   if (fmLast && from <= fmTo && !revealed(0, fmTo)) {
     for (let l = 1; l <= fmLast; l++) {
@@ -467,6 +525,8 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
     enter(node) {
       const { name, from, to } = node;
       if (fmTo >= 0 && name !== 'Document' && to <= fmTo) return false;
+      if (wikiOpaque.has(name)) opaque.push({ from, to });
+      if ((name === 'Link' || name === 'Image') && inWiki(from)) return false;
       const heading = headingSize.exec(name);
       if (heading) {
         const hashes = node.node.getChild('HeaderMark');
@@ -609,6 +669,12 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
       }
     },
   });
+  // A wiki span draws as Obsidian shows it, off the caret's line and out of code; an escaped one stays as written.
+  for (const span of spans) {
+    if (revealed(span.start, span.end) || opaque.some((r) => r.from < span.end && r.to > span.start)) continue;
+    if (span.escaped) { syntax(span.start - 1, span.start); continue; }
+    wikiReplace(span.start, span.end, span.embed, span.inner);
+  }
   return Decoration.set(ranges, true);
 }
 
@@ -817,12 +883,29 @@ export function markdownPreview(context: UiContext, file: FileClick, navigate: (
     }
     return pending;
   };
+  const wikiNotes = new Map<string, Promise<{ path: string; line?: number } | null>>();
+  const resolveWiki = (target: string, subpath?: string) => {
+    const key = `${target}#${subpath ?? ''}`;
+    let pending = wikiNotes.get(key);
+    if (!pending) {
+      pending = context.ui.request<{ path: string; line?: number } | null>('resolve-wiki', { machine: file.machine, base: file.path, target, subpath });
+      wikiNotes.set(key, pending);
+      pending.then(at => { if (!at) wikiNotes.delete(key); }, () => wikiNotes.delete(key));
+    }
+    return pending;
+  };
+  const wikiImage = async (target: string) => {
+    const at = await resolveWiki(target);
+    if (!at) throw new Error(`未找到图片：${target}`);
+    // A wiki target is a literal name, so the path enters the URL contract encoded segment by segment.
+    return loadImage(at.path.split('/').map(encodeURIComponent).join('/'));
+  };
   const followLinks = ViewPlugin.define(view => {
     const { dom } = view;
     const events = new AbortController();
     const capture = { capture: true, signal: events.signal };
     let navigation = 0;
-    const linkAt = (event: Event) => event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a.cm-md-link[href]');
+    const linkAt = (event: Event) => event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a.cm-md-link[href], a.cm-md-wiki');
     dom.addEventListener('mousedown', event => {
       const link = linkAt(event);
       if (event.button === 0 && link && !link.closest('.cm-md-table')) { event.preventDefault(); event.stopPropagation(); }
@@ -830,12 +913,23 @@ export function markdownPreview(context: UiContext, file: FileClick, navigate: (
     const follow = (event: MouseEvent | KeyboardEvent) => {
       const link = linkAt(event);
       if (!link) return;
-      const href = link.getAttribute('href')!;
       event.preventDefault();
       event.stopPropagation();
       if (event instanceof MouseEvent && event.detail > 0 && tablePick?.dragged && tablePick.table.contains(link)) return;
       const id = ++navigation;
       const current = () => id === navigation && !events.signal.aborted && dom.checkVisibility();
+      const wikiTarget = link.dataset.wikiTarget;
+      if (wikiTarget !== undefined) {
+        void resolveWiki(wikiTarget, link.dataset.wikiSubpath)
+          .then(at => {
+            if (!current()) return;
+            if (at) navigate({ type: 'file', machine: file.machine, path: at.path, line: at.line });
+            else context.notify.error(`未找到笔记：${wikiTarget}`);
+          })
+          .catch((problem: Error) => { if (current()) context.notify.error(problem.message); });
+        return;
+      }
+      const href = link.getAttribute('href')!;
       if (/^https?:\/\//i.test(href)) {
         void context.host.open(href).catch((problem: Error) => { if (current()) context.notify.error(problem.message); });
         return;
@@ -851,5 +945,5 @@ export function markdownPreview(context: UiContext, file: FileClick, navigate: (
     return { destroy: () => events.abort() };
   });
   return [previewDecorations, followLinks, markdownPreviewKeys, tableGutter, numberBaselines, EditorView.lineWrapping,
-    previewImageSource.of(loadImage), imageLayout.of([])];
+    previewImageSource.of(loadImage), previewWikiSource.of(wikiImage), imageLayout.of([])];
 }

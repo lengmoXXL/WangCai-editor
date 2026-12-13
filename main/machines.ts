@@ -1,5 +1,18 @@
+import { posix } from 'node:path';
 import type { ExecOptions, ExecResult, Machine, MachineConnection } from '@lengmoxxl/sdk';
 import type { MainContext } from '@lengmoxxl/sdk/channel';
+
+// The nearest directory above a file holding one of the markers, or the file's own directory: a project root for a
+// language server, a vault root for a wiki link.
+export async function findRoot(connection: MachineConnection, directory: string, markers: string[]) {
+  const names = ['.git', ...markers];
+  for (let current = directory; ; ) {
+    for (const name of names) if (await connection.fs.stat(posix.join(current, name))) return current;
+    const parent = posix.dirname(current);
+    if (parent === current) return directory;
+    current = parent;
+  }
+}
 
 // A single SDK exec reply holds 8 MiB. Page large command output on its own machine.
 export async function withCommandOutput<T>(connection: MachineConnection, program: string, args: string[], options: ExecOptions,

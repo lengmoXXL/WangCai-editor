@@ -1,8 +1,8 @@
 const { after, afterEach, before, describe, test } = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync, writeFileSync } = require('node:fs');
+const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { editorPlugin, lists, showWritten, shownPanel, drawnLines, lineBoxes, cursorAt, tableGrid, tableCells, pickedCells, taskBoxes, taskMarkers, taskCentreDelta, selectionMarks, clearClipboard, clipboardText, codeContent, backButton, landedOn, collectErrors } = require('./editor-ui.cjs');
+const { editorPlugin, lists, showWritten, shownPanel, drawnLines, lineBoxes, cursorAt, tableGrid, tableCells, pickedCells, taskBoxes, taskMarkers, taskCentreDelta, selectionMarks, clearClipboard, clipboardText, codeContent, backButton, landedOn, waitForPath, collectErrors } = require('./editor-ui.cjs');
 const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
 
 // The header's switch between the rendered page and its source, and the marks the live preview draws.
@@ -1016,6 +1016,87 @@ test('a page scrolled past the parsed region renders without a click', { timeout
   // Scroll to the bottom without touching the editor; the far heading must render on its own.
   await shownPanel(page).locator('.cm-scroller').evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await until(async () => (await md(page, 'cm-md-h2').allInnerTexts()).some((t) => t.includes('Section 6000')), { timeout: 30000 });
+  assert.deepEqual(errors, []);
+}));
+
+test('wiki links read as Obsidian shows them, and an embed draws its picture at the size it names', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-wiki', lists, async ({ home, page, errors }) => {
+  mkdirSync(join(home, 'notes'), { recursive: true });
+  const other = join(home, 'notes', 'Other.md');
+  writeFileSync(other, '# Other\n\n## Head\n\ntext ^blk\n');
+  mkdirSync(join(home, 'notes', 'deep', 'deeper'), { recursive: true });
+  const hidden = join(home, 'notes', 'deep', 'Hidden.md');
+  writeFileSync(hidden, '# Hidden\n');
+  writeFileSync(join(home, 'notes', 'deep', 'deeper', 'Hidden.md'), '# Hidden deeper\n');
+  writeFileSync(join(home, 'notes', 'pic.png'), pngOf(24, 16, [214, 66, 112]));
+  mkdirSync(join(home, 'notes', 'Dir'), { recursive: true });
+  writeFileSync(join(home, 'notes', 'Dir.md'), '# Dir\n\ntext\n');
+  writeFileSync(join(home, 'notes', '100%.png'), pngOf(8, 8, [2, 4, 8]));
+  const file = join(home, 'notes', 'note.md');
+  const source = '# Note\n\nsee [[Other]] and [[Other.md|alias]] and [[Other#Head]]\n\nempty [[Other|]] and folder [[Dir]]\n\nself [[#Self]] and degenerate [[Other##]]\n\nname [[Hidden]] and lower [[hidden]] and block [[Other#^blk]]\n\n![[pic.png]]\n\n![[pic.png|40]]\n\n![[100%.png]]\n\nescaped \\[[no]] and `[[code]]`\n\n```ts\n[[incode]] \\[[esc]]\n```\n\n<div>\n[[inhtml]]\n</div>\n\n## Self\n\ntail\n';
+  await showWritten(page, file, source, 'tail');
+  const panel = shownPanel(page);
+  await until(async () => (await panel.locator('.cm-md-image img').count()) === 3 && loadedPicture(page), { timeout: 30000 });
+  const drawn = await panel.evaluate((el) => ({
+    wiki: [...el.querySelectorAll('.cm-md-wiki')].map((a) => ({ text: a.textContent, target: a.dataset.wikiTarget, subpath: a.dataset.wikiSubpath })),
+    widths: [...el.querySelectorAll('.cm-md-image img')].map((img) => img.style.width || null),
+    raw: [...el.querySelectorAll('.cm-content > .cm-line')].map((line) => line.textContent).filter((text) => text.includes('[[')),
+  }));
+  // Obsidian shows the alias, or the target with its heading chain joined by " > "; a written .md stays.
+  assert.deepEqual(drawn.wiki, [
+    { text: 'Other', target: 'Other', subpath: undefined },
+    { text: 'alias', target: 'Other.md', subpath: undefined },
+    { text: 'Other > Head', target: 'Other', subpath: 'Head' },
+    { text: 'Other', target: 'Other', subpath: undefined },
+    { text: 'Dir', target: 'Dir', subpath: undefined },
+    { text: 'Self', target: '', subpath: 'Self' },
+    { text: 'Other', target: 'Other', subpath: '#' },
+    { text: 'Hidden', target: 'Hidden', subpath: undefined },
+    { text: 'hidden', target: 'hidden', subpath: undefined },
+    { text: 'Other > ^blk', target: 'Other', subpath: '^blk' },
+  ]);
+  assert.deepEqual(drawn.widths, [null, '40px', null]);
+  // An escaped span and a code span keep their brackets; the fence keeps its own.
+  assert.deepEqual(drawn.raw, ['escaped [[no]] and [[code]]', '[[incode]] \\[[esc]]', '[[inhtml]]']);
+  // A wiki link opens the note it names, and a heading link lands on the heading.
+  await panel.locator('.cm-md-wiki').first().click();
+  await landedOn(page, other, '# Other');
+  await backButton(page).click();
+  await waitForPath(panel, file);
+  await panel.locator('.cm-md-wiki').nth(2).click();
+  await landedOn(page, other, '## Head');
+  await backButton(page).click();
+  await waitForPath(panel, file);
+  // A folder beside a note of the same name does not win: the link opens the note.
+  await panel.locator('.cm-md-wiki').nth(4).click();
+  await landedOn(page, join(home, 'notes', 'Dir.md'), '# Dir');
+  await backButton(page).click();
+  await waitForPath(panel, file);
+  // A link with no target names the note it sits in; a degenerate heading chain opens the note without a jump.
+  await panel.locator('.cm-md-wiki').nth(5).click();
+  await landedOn(page, file, '## Self');
+  await backButton(page).click();
+  await waitForPath(panel, file);
+  await panel.locator('.cm-md-wiki').nth(6).click();
+  await landedOn(page, other, '# Other');
+  await backButton(page).click();
+  await waitForPath(panel, file);
+  // A name the path does not name is found anywhere in the vault, shortest path first, case-insensitively.
+  await panel.locator('.cm-md-wiki').nth(7).click();
+  await landedOn(page, hidden, '# Hidden');
+  await backButton(page).click();
+  await waitForPath(panel, file);
+  await panel.locator('.cm-md-wiki').nth(8).click();
+  await landedOn(page, hidden, '# Hidden');
+  await backButton(page).click();
+  await waitForPath(panel, file);
+  // A block reference lands on the line carrying its id.
+  await panel.locator('.cm-md-wiki').nth(9).click();
+  await landedOn(page, other, 'text ^blk');
+  await backButton(page).click();
+  await waitForPath(panel, file);
+  // The caret's line keeps the source, brackets and all.
+  await lineBoxes(panel).filter({ hasText: 'see' }).click();
+  await until(() => lineBoxes(panel).filter({ hasText: 'see' }).evaluate((line) => line.textContent.includes('[[Other]]')));
   assert.deepEqual(errors, []);
 }));
 

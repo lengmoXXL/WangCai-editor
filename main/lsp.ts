@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import type { MachineConnection, Process } from '@lengmoxxl/sdk';
 import type { MainContext } from '@lengmoxxl/sdk/channel';
-import { locate, type machineAccess } from './machines';
+import { findRoot, locate, type machineAccess } from './machines';
 import { machineKey, type LspProcess, type LspData, type LspSession, type OpenOptions, type Settings } from '../shared';
 
 type LanguageServer = { commands: string[][]; markers: string[] };
@@ -95,16 +95,6 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
     const { session } = running.info;
     sessions.delete(session);
     void confirmDeath(session, running);
-  };
-
-  const findRoot = async (connection: MachineConnection, directory: string, markers: string[]) => {
-    const names = ['.git', ...markers];
-    for (let current = directory; ; ) {
-      for (const name of names) if (await connection.fs.stat(posix.join(current, name))) return current;
-      const parent = posix.dirname(current);
-      if (parent === current) return directory;
-      current = parent;
-    }
   };
 
   const excluded = (patterns: string[], path: string) => patterns.some((pattern) => new RegExp('^' + pattern

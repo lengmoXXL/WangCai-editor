@@ -156,31 +156,35 @@ async function searchHits(connection: MachineConnection, cwd: string, chunks: As
   return hits;
 }
 
+const rg = async <T>(connection: MachineConnection, cwd: string, args: string[], read: (chunks: AsyncIterable<Buffer>) => Promise<T>) => {
+  const located = await locate(connection, [['rg']], cwd);
+  if (!located) throw new Error('未找到 rg 命令，无法搜索');
+  return withCommandOutput(connection, located.program, args, { cwd, env: { PATH: located.envPath } }, ({ code, stderr }, chunks) => {
+    // rg returns 1 for an empty result in both listing and content searches.
+    if (code !== 0 && code !== 1) throw new Error(Buffer.from(stderr).toString('utf8').trim() || '搜索失败');
+    return read(chunks);
+  });
+};
+
+// A directory's file list: rg's NUL-separated names resolved against the directory they were listed from. `options`
+// are rg options, `paths` the positional arguments after them.
+export function listFiles(connection: MachineConnection, cwd: string, options: string[], paths: string[] = []) {
+  return rg(connection, cwd, ['--files', '--null', ...options, '--color=never', '--path-separator=', ...paths], async chunks => {
+    const files: string[] = [];
+    for await (const { text, terminated } of records(chunks, '\0')) {
+      if (!terminated) return [];
+      if (text && files.length < 20000) files.push(posix.resolve(cwd, text));
+    }
+    return files;
+  });
+}
+
 export function registerSearch(context: MainContext, { withConnection }: ReturnType<typeof machineAccess>) {
-  const rg = async <T>(connection: MachineConnection, cwd: string, args: string[], read: (chunks: AsyncIterable<Buffer>) => Promise<T>) => {
-    const located = await locate(connection, [['rg']], cwd);
-    if (!located) throw new Error('未找到 rg 命令，无法搜索');
-    return withCommandOutput(connection, located.program, args, { cwd, env: { PATH: located.envPath } }, ({ code, stderr }, chunks) => {
-      // rg returns 1 for an empty result in both listing and content searches.
-      if (code !== 0 && code !== 1) throw new Error(Buffer.from(stderr).toString('utf8').trim() || '搜索失败');
-      return read(chunks);
-    });
-  };
   return [
     context.ui.handle('find-files', ({ machine, path, args = [] }: SearchDirectory) =>
       withConnection(machine, async connection => {
         const { mode, end } = outputOptions(args, 'files');
-        return rg(connection, path, ['--files', '--null', ...args.slice(0, end),
-          '--color=never', '--path-separator=', ...args.slice(end)], async chunks => {
-          // Counts and matching source lines can also end with NUL when --null-data is set.
-          if (mode !== 'files') return [];
-          const files: string[] = [];
-          for await (const { text, terminated } of records(chunks, '\0')) {
-            if (!terminated) return [];
-            if (text && files.length < 20000) files.push(posix.resolve(path, text));
-          }
-          return files;
-        });
+        return mode === 'files' ? listFiles(connection, path, args.slice(0, end), args.slice(end)) : [];
       })),
     context.ui.handle('grep', ({ machine, path, query, args = [] }: SearchDirectory & { query: string }) =>
       withConnection(machine, async connection => {
