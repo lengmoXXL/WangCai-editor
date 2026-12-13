@@ -28,7 +28,7 @@ test('a file deleted while it is open leaves an empty page and one card, and wri
   await showWritten(page, code, firstBody, firstWord);
   const panel = shownPanel(page);
   const said = () => notification(page, 'error').filter({ hasText: '文件不存在' });
-  await until(() => said().isVisible(), { act: () => rmSync(code) });
+  await until(() => said().isVisible(), { act: () => rmSync(code, { force: true }) });
   // The text it held is gone with it, and the page says nothing itself.
   assert.equal(await codeSurface(panel).count(), 0);
   assert.equal(await panel.locator('.file-message').count(), 0);

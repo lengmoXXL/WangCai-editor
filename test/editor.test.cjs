@@ -60,7 +60,7 @@ test('a file link opens as its text, and a path that cannot be read says so', { 
   await goToPath(shownPanel(page), join(home, 'missing.ts'));
   await notification(page, 'error').filter({ hasText: '路径不存在' }).waitFor();
   // A path that cannot be opened leaves the address where it was.
-  assert.equal(await shownPanel(page).locator('.editor-path').inputValue(), binary);
+  await until(async () => (await shownPanel(page).locator('.editor-path').inputValue()) === binary);
   assert.deepEqual(errors, []);
 }));
 
@@ -70,7 +70,7 @@ test('a path the tab has shown opens again even after it is deleted', { timeout:
   unlinkSync(file);
   await goToPath(shownPanel(page), file);
   await notification(page, 'error').filter({ hasText: '文件不存在' }).waitFor();
-  assert.equal(await shownPanel(page).locator('.editor-path').inputValue(), file);
+  await until(async () => (await shownPanel(page).locator('.editor-path').inputValue()) === file);
   assert.deepEqual(errors, []);
 }));
 

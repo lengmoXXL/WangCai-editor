@@ -1033,7 +1033,7 @@ test('a link to a note the tab has shown opens it even after it is deleted', { t
   unlinkSync(other);
   await md(page, 'cm-md-link').first().click();
   await notification(page, 'error').filter({ hasText: '文件不存在' }).waitFor();
-  assert.equal(await panel.locator('.editor-path').inputValue(), other);
+  await until(async () => (await panel.locator('.editor-path').inputValue()) === other);
   assert.deepEqual(errors, []);
 }));
 
@@ -1060,7 +1060,7 @@ test('wiki links read as Obsidian shows them, and an embed draws its picture at 
   writeFileSync(join(home, 'notes', 'Dir.md'), '# Dir\n\ntext\n');
   writeFileSync(join(home, 'notes', '100%.png'), pngOf(8, 8, [2, 4, 8]));
   const file = join(home, 'notes', 'note.md');
-  const source = '# Note\n\nsee [[Other]] and [[Other.md|alias]] and [[Other#Head]]\n\nempty [[Other|]] and folder [[Dir]]\n\nself [[#Self]] and degenerate [[Other##]]\n\nname [[Hidden]] and lower [[hidden]] and block [[Other#^blk]]\n\n![[pic.png]]\n\n![[pic.png|40]]\n\n![[100%.png]]\n\nescaped \\[[no]] and `[[code]]`\n\n```ts\n[[incode]] \\[[esc]]\n```\n\n<div>\n[[inhtml]]\n</div>\n\n## Self\n\ntail\n';
+  const source = '# Note\n\nsee [[Other]] and [[Other.md|alias]] and [[Other#Head]]\n\nurl [[www.example]] and [[Other|www.example]] and [[<https://x.com>]]\n\nref ![alt][label] and ![[alt][label]] and [[text](https://x.com)]\n\nopaque [code `[[a]]` and www.example](https://x.com) and [[`a`]]\n\nempty [[Other|]] and folder [[Dir]]\n\nself [[#Self]] and degenerate [[Other##]]\n\nname [[Hidden]] and lower [[hidden]] and block [[Other#^blk]]\n\n![[pic.png]]\n\n![[pic.png|40]]\n\n![[100%.png]]\n\nescaped \\[[no]] and `[[code]]`\n\n```ts\n[[incode]] \\[[esc]]\n```\n\n<div>\n[[inhtml]]\n</div>\n\n## Self\n\ntail\n';
   await showWritten(page, file, source, 'tail');
   const panel = shownPanel(page);
   await until(async () => (await panel.locator('.cm-md-image img').count()) === 3 && loadedPicture(page), { timeout: 30000 });
@@ -1074,6 +1074,9 @@ test('wiki links read as Obsidian shows them, and an embed draws its picture at 
     { text: 'Other', target: 'Other', subpath: undefined },
     { text: 'alias', target: 'Other.md', subpath: undefined },
     { text: 'Other > Head', target: 'Other', subpath: 'Head' },
+    { text: 'www.example', target: 'www.example', subpath: undefined },
+    { text: 'www.example', target: 'Other', subpath: undefined },
+    { text: '<https://x.com>', target: '<https://x.com>', subpath: undefined },
     { text: 'Other', target: 'Other', subpath: undefined },
     { text: 'Dir', target: 'Dir', subpath: undefined },
     { text: 'Self', target: '', subpath: 'Self' },
@@ -1084,7 +1087,7 @@ test('wiki links read as Obsidian shows them, and an embed draws its picture at 
   ]);
   assert.deepEqual(drawn.widths, [null, '40px', null]);
   // An escaped span and a code span keep their brackets; the fence keeps its own.
-  assert.deepEqual(drawn.raw, ['escaped [[no]] and [[code]]', '[[incode]] \\[[esc]]', '[[inhtml]]']);
+  assert.deepEqual(drawn.raw, ['ref ![alt][label] and ![[alt][label]] and [text]', 'opaque code `[[a]]` and www.example and [[`a`]]', 'escaped [[no]] and [[code]]', '[[incode]] \\[[esc]]', '[[inhtml]]']);
   // A wiki link opens the note it names, and a heading link lands on the heading.
   await panel.locator('.cm-md-wiki').first().click();
   await landedOn(page, other, '# Other');
@@ -1095,36 +1098,78 @@ test('wiki links read as Obsidian shows them, and an embed draws its picture at 
   await backButton(page).click();
   await waitForPath(panel, file);
   // A folder beside a note of the same name does not win: the link opens the note.
-  await panel.locator('.cm-md-wiki').nth(4).click();
+  await panel.locator('.cm-md-wiki').nth(7).click();
   await landedOn(page, join(home, 'notes', 'Dir.md'), '# Dir');
   await backButton(page).click();
   await waitForPath(panel, file);
   // A link with no target names the note it sits in; a degenerate heading chain opens the note without a jump.
-  await panel.locator('.cm-md-wiki').nth(5).click();
+  await panel.locator('.cm-md-wiki').nth(8).click();
   await landedOn(page, file, '## Self');
   await backButton(page).click();
   await waitForPath(panel, file);
-  await panel.locator('.cm-md-wiki').nth(6).click();
+  await panel.locator('.cm-md-wiki').nth(9).click();
   await landedOn(page, other, '# Other');
   await backButton(page).click();
   await waitForPath(panel, file);
   // A name the path does not name is found anywhere in the vault, shortest path first, case-insensitively.
-  await panel.locator('.cm-md-wiki').nth(7).click();
+  await panel.locator('.cm-md-wiki').nth(10).click();
   await landedOn(page, hidden, '# Hidden');
   await backButton(page).click();
   await waitForPath(panel, file);
-  await panel.locator('.cm-md-wiki').nth(8).click();
+  await panel.locator('.cm-md-wiki').nth(11).click();
   await landedOn(page, hidden, '# Hidden');
   await backButton(page).click();
   await waitForPath(panel, file);
   // A block reference lands on the line carrying its id.
-  await panel.locator('.cm-md-wiki').nth(9).click();
+  await panel.locator('.cm-md-wiki').nth(12).click();
   await landedOn(page, other, 'text ^blk');
   await backButton(page).click();
   await waitForPath(panel, file);
   // The caret's line keeps the source, brackets and all.
-  await lineBoxes(panel).filter({ hasText: 'see' }).click();
+  const seeLine = await lineBoxes(panel).filter({ hasText: 'see' }).boundingBox();
+  await page.mouse.click(seeLine.x + 2, seeLine.y + seeLine.height / 2);
   await until(() => lineBoxes(panel).filter({ hasText: 'see' }).evaluate((line) => line.textContent.includes('[[Other]]')));
+  // Edit mode reads as source: the markup is dimmed and nothing wears the grammar's link colour.
+  await until(() => lineBoxes(panel).filter({ hasText: 'see' }).evaluate((line) => line.querySelectorAll('.cm-md-syntax').length > 0));
+  const editing = await lineBoxes(panel).filter({ hasText: 'see' }).evaluate((line) => ({
+    linked: [...line.querySelectorAll('.cm-md-link')].length,
+    dimmed: [...line.querySelectorAll('.cm-md-syntax')].map((span) => span.textContent),
+  }));
+  assert.equal(editing.linked, 0);
+  assert.deepEqual(editing.dimmed, ['[[', ']]', '[[', '|', ']]', '[[', '#', ']]']);
+  // Code inside a link or a wiki span stays literal: no wiki widget is drawn over it.
+  assert.equal(await lineBoxes(panel).filter({ hasText: 'opaque' }).evaluate((line) => line.querySelectorAll('.cm-md-wiki').length), 0);
+  // An escaped pair on the caret line keeps its grammar colour: no syntax dimming over it.
+  const escapedLine = await lineBoxes(panel).filter({ hasText: 'escaped' }).boundingBox();
+  await page.mouse.click(escapedLine.x + 2, escapedLine.y + escapedLine.height / 2);
+  await until(() => lineBoxes(panel).filter({ hasText: 'escaped' }).evaluate((line) => line.textContent.includes('\\[[no]]')));
+  assert.deepEqual(await lineBoxes(panel).filter({ hasText: 'escaped' }).evaluate((line) => [...line.querySelectorAll('.cm-md-syntax')].map((span) => span.textContent)), ['\\', '`', '`']);
+  // URL-shaped text inside a wiki span is not an autolink: it reads as source too.
+  const urlLine = await lineBoxes(panel).filter({ hasText: 'url www.example' }).boundingBox();
+  await page.mouse.click(urlLine.x + 2, urlLine.y + urlLine.height / 2);
+  await until(() => lineBoxes(panel).filter({ hasText: 'url [[www.example]]' }).evaluate((line) => line.querySelectorAll('.cm-md-syntax').length > 0));
+  const urls = await lineBoxes(panel).filter({ hasText: 'url [[www.example]]' }).evaluate((line) => ({
+    linked: [...line.querySelectorAll('.cm-md-link')].length,
+    dimmed: [...line.querySelectorAll('.cm-md-syntax')].map((span) => span.textContent),
+  }));
+  assert.equal(urls.linked, 0);
+  assert.deepEqual(urls.dimmed, ['[[', ']]', '[[', '|', ']]', '[[', ']]']);
+  // Ordinary reference and inline links keep their own colour, even inside an extra bracket pair.
+  const refLine = await lineBoxes(panel).filter({ hasText: 'ref ![alt][label]' }).boundingBox();
+  await page.mouse.click(refLine.x + 2, refLine.y + refLine.height / 2);
+  await until(() => lineBoxes(panel).filter({ hasText: 'ref ![alt][label]' }).evaluate((line) => line.textContent.includes('![alt][label]')));
+  const ordinary = await lineBoxes(panel).filter({ hasText: 'ref ![alt][label]' }).evaluate((line) =>
+    [...line.querySelectorAll('span')].filter((span) => getComputedStyle(span).textDecorationLine.includes('underline')).length);
+  assert.ok(ordinary >= 3, `ordinary links kept no colour: ${ordinary}`);
+  // An embed on the caret line reads the same way: the grammar's image colour is taken back too.
+  await panel.locator('.cm-md-image').first().click();
+  await until(() => lineBoxes(panel).filter({ hasText: '![[pic.png]]' }).first().evaluate((line) => line.querySelectorAll('.cm-md-syntax').length > 0));
+  const embed = await lineBoxes(panel).filter({ hasText: '![[pic.png]]' }).first().evaluate((line) => ({
+    linked: [...line.querySelectorAll('.cm-md-link')].length,
+    dimmed: [...line.querySelectorAll('.cm-md-syntax')].map((span) => span.textContent),
+  }));
+  assert.equal(embed.linked, 0);
+  assert.deepEqual(embed.dimmed, ['[[', ']]']);
   assert.deepEqual(errors, []);
 }));
 

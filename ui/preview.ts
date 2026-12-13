@@ -5,7 +5,7 @@ import { highlightTree } from '@lezer/highlight';
 import { Decoration, EditorView, GutterMarker, ViewPlugin, WidgetType, gutterLineClass, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { cursorLineDown, cursorLineUp, selectLineDown, selectLineUp } from '@codemirror/commands';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
-import { directoryOf, type FileClick, type ImageBytes } from '../shared';
+import { directoryOf, wikiSpans, type FileClick, type ImageBytes } from '../shared';
 
 // Markdown image paths refer to the machine hosting the file.
 type PreviewImageSource = (url: string) => Promise<string>;
@@ -14,7 +14,6 @@ const previewImageSource = Facet.define<PreviewImageSource>();
 type WikiSource = (target: string) => Promise<string>;
 const previewWikiSource = Facet.define<WikiSource>();
 // What the parser does not know: Obsidian's wiki links and embeds, read off the text outside code and links.
-const wikiLink = /(!?)\[\[([^[\]\n]*)\]\]/g;
 const wikiPicture = /\.(png|jpe?g|gif|svg|webp|bmp|avif|ico)$/i;
 const wikiOpaque = new Set(['FencedCode', 'CodeBlock', 'InlineCode', 'html_block']);
 // The inside of a wiki link: the alias after the first pipe, the heading chain after the first hash.
@@ -465,6 +464,9 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
 
   const ranges: Range<Decoration>[] = [];
   const opaque: { from: number; to: number }[] = [];
+  // Opaque regions come from the whole tree: the decoration walk prunes link and image children, but code inside
+  // them must keep wiki syntax literal too.
+  tree.iterate({ from, to, enter(node) { if (wikiOpaque.has(node.name)) opaque.push({ from: node.from, to: node.to }); } });
   const mark = (from: number, to: number, cls: string, href?: string) => {
     if (from < to) ranges.push({ from, to, value: Decoration.mark(href
       ? { class: cls, tagName: 'a', attributes: { href, draggable: 'false' } }
@@ -505,9 +507,8 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
   const spans: { start: number; end: number; embed: boolean; inner: string; escaped: boolean }[] = [];
   for (let l = doc.lineAt(from).number; l <= doc.lineAt(to).number; l++) {
     const row = doc.line(l);
-    wikiLink.lastIndex = 0;
-    for (let m = wikiLink.exec(row.text); m; m = wikiLink.exec(row.text)) {
-      spans.push({ start: row.from + m.index, end: row.from + m.index + m[0].length, embed: m[1] === '!', inner: m[2], escaped: row.text[m.index - 1] === '\\' });
+    for (const span of wikiSpans(row.text)) {
+      spans.push({ start: row.from + span.from, end: row.from + span.to, embed: span.embed, inner: row.text.slice(span.from + (span.embed ? 3 : 2), span.to - 2), escaped: span.escaped });
     }
   }
   const inWiki = (pos: number) => spans.some((s) => s.start <= pos && pos < s.end);
@@ -525,7 +526,6 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
     enter(node) {
       const { name, from, to } = node;
       if (fmTo >= 0 && name !== 'Document' && to <= fmTo) return false;
-      if (wikiOpaque.has(name)) opaque.push({ from, to });
       if ((name === 'Link' || name === 'Image') && inWiki(from)) return false;
       const heading = headingSize.exec(name);
       if (heading) {
@@ -671,8 +671,15 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
   });
   // A wiki span draws as Obsidian shows it, off the caret's line and out of code; an escaped one stays as written.
   for (const span of spans) {
-    if (revealed(span.start, span.end) || opaque.some((r) => r.from < span.end && r.to > span.start)) continue;
+    if (opaque.some((r) => r.from < span.end && r.to > span.start)) continue;
+    // An escaped pair stays as written, in its grammar colour; only the escape backslash is syntax.
     if (span.escaped) { syntax(span.start - 1, span.start); continue; }
+    if (revealed(span.start, span.end)) {
+      // Edit mode keeps the source, with the markup dimmed like the rest of the revealed syntax.
+      const text = doc.sliceString(span.start, span.end);
+      for (const m of text.matchAll(/\[\[|\]\]|[|#]/g)) mark(span.start + m.index, span.start + m.index + m[0].length, 'cm-md-syntax');
+      continue;
+    }
     wikiReplace(span.start, span.end, span.embed, span.inner);
   }
   return Decoration.set(ranges, true);

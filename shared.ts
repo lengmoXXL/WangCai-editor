@@ -59,6 +59,12 @@ export const machineKey = (machine: FileClick['machine']) => `${machine.id}|${ma
 export const fileKey = (file: Pick<FileClick, 'machine' | 'path'>) => `${machineKey(file.machine)}|${file.path}`;
 export const directoryOf = (file: FileClick) => (file.type === 'directory' ? file.path : file.path.slice(0, file.path.lastIndexOf('/')) || '/');
 
+// Obsidian's wiki links and embeds: the spans the preview draws, per line, with the flags each process needs — the
+// embed prefix and whether an escape backslash leaves the pair literal.
+export type WikiSpan = { from: number; to: number; embed: boolean; escaped: boolean };
+export const wikiSpans = (text: string): WikiSpan[] =>
+  [...text.matchAll(/(!?)\[\[([^[\]\n]*)\]\]/g)].map((m) => ({ from: m.index, to: m.index + m[0].length, embed: m[1] === '!', escaped: text[m.index - 1] === '\\' }));
+
 type Font = { family: string; size: number; lineHeight?: number };
 type MarkdownFontSize = { size: number; codeSize: number };
 type ServerOverride = {

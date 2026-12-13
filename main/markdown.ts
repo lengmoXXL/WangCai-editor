@@ -1,5 +1,5 @@
 import type { Node } from 'web-tree-sitter';
-import type { SyntaxToken } from '../shared';
+import { wikiSpans, type SyntaxToken } from '../shared';
 
 type Inline = (source: string, read: (root: Node, captures: Map<number, string>) => SyntaxToken[]) => SyntaxToken[];
 type Code = (name: string, source: string, offset: number) => Promise<SyntaxToken | undefined>;
@@ -15,12 +15,22 @@ const inlineLinks = new Set(['inline_link', 'collapsed_reference_link', 'full_re
 
 function inlineTokens(root: Node, offset: number, captures: Map<number, string>) {
   const text = root.text;
-  const withUrls = (from: number, to: number): SyntaxToken[] => [...text.slice(from, to).matchAll(/\b(?:https?:\/\/|www\.)[^\s<>`]+/gi)].map(match => {
+  // The spans the preview draws, minus the ones it leaves alone: escaped pairs and anything inside a code span.
+  const code: [number, number][] = [];
+  const codeWalk = (node: Node) => { if (node.type === 'code_span') code.push([node.startIndex, node.endIndex]); node.namedChildren.forEach(codeWalk); };
+  codeWalk(root);
+  const spans = wikiSpans(text).filter((span) => !span.escaped && !code.some(([a, b]) => a < span.to && b > span.from));
+  const inWiki = (node: Node) => spans.some((span) => span.from < node.endIndex && span.to > node.startIndex);
+  const withUrls = (from: number, to: number): SyntaxToken[] => [...text.slice(from, to).matchAll(/\b(?:https?:\/\/|www\.)[^\s<>`]+/gi)].flatMap(match => {
     const url = match[0].replace(/[,.!?;:'"\]]+$/, '');
     let excess = (url.match(/\)/g)?.length ?? 0) - (url.match(/\(/g)?.length ?? 0);
     let end = url.length;
     while (excess-- > 0 && url[end - 1] === ')') end--;
-    return { name: 'URL', from: offset + from + match.index, to: offset + from + match.index + end, capture: 'text.uri' };
+    // A URL running into a wiki span stops where the span begins, as the preview draws the span itself.
+    const start = from + match.index;
+    for (const span of spans) if (span.from < start + end && span.to > start) end = Math.min(end, span.from - start);
+    if (end <= 0) return [];
+    return [{ name: 'URL', from: offset + start, to: offset + start + end, capture: 'text.uri' }];
   });
   const contentTokens = (node: Node, from: number, to: number): SyntaxToken[] => {
     const children: SyntaxToken[] = [];
@@ -48,17 +58,22 @@ function inlineTokens(root: Node, offset: number, captures: Map<number, string>)
       ] }];
     }
     if (inlineLinks.has(node.type)) {
+      // The grammar reads a wiki span as a reference link or image; the preview draws the span itself, so the
+      // node carries no link colour of its own and its text is not URL-scanned.
+      const wiki = inWiki(node);
       let brackets = 0;
       const children = node.children.flatMap(child => {
         const from = offset + child.startIndex, to = offset + child.endIndex;
         if (child.type === '(' || (['[', ']'].includes(child.type) && brackets++ < 2)) return [{ name: 'LinkMark', from, to }];
-        if (child.type === 'link_text') return contentTokens(child, child.startIndex, child.endIndex);
+        if (child.type === 'link_text' || child.type === 'image_description') return wiki ? [] : contentTokens(child, child.startIndex, child.endIndex);
         if (child.type === 'link_label') return [{ name: 'LinkLabel', from, to }];
-        if (child.type === 'link_destination') return [{ name: 'URL', from, to, capture: 'text.uri' }];
+        if (child.type === 'link_destination') return [{ name: 'URL', from, to, capture: inWiki(child) ? undefined : 'text.uri' }];
         return [];
       });
-      return [{ name: node.type === 'image' ? 'Image' : 'Link', from, to, capture: 'text.reference', children }];
+      return [{ name: node.type === 'image' ? 'Image' : 'Link', from, to, capture: wiki ? undefined : 'text.reference', children }];
     }
+    // An autolink inside a wiki span is part of what the preview draws itself.
+    if ((node.type === 'uri_autolink' || node.type === 'email_autolink') && inWiki(node)) return [];
     if (node.type === 'uri_autolink' || node.type === 'email_autolink') return [{ name: 'Autolink', from, to, capture: 'text.uri', children: [
       { name: 'LinkMark', from, to: from + 1 }, { name: 'URL', from: from + 1, to: to - 1 }, { name: 'LinkMark', from: to - 1, to },
     ] }];
@@ -168,7 +183,9 @@ export function markdownTree(source: string, root: Node, captures: Map<number, s
       const ordered = ['list_marker_dot', 'list_marker_parenthesis'].includes(node.firstNamedChild?.firstNamedChild?.type ?? '');
       name = ordered ? 'OrderedList' : 'BulletList';
     }
-    const capture = atx || setext ? 'text.title' : captures.get(node.id);
+    let capture = atx || setext ? 'text.title' : captures.get(node.id);
+    // A reference definition's destination may itself be a wiki span the preview draws.
+    if (type === 'link_destination' && wikiSpans(node.text).some((span) => !span.escaped)) capture = undefined;
     // Viewport traversal can reach a fence's trailing blank lines only if its enclosing list or quote covers them.
     const token = { name, from, to: type === 'document' ? source.length : Math.max(to, children.at(-1)?.to ?? to), capture, children };
     // A task marker read off a paragraph's inline stands beside the paragraph, where the grammar puts its own.
