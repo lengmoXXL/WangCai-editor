@@ -247,7 +247,7 @@ function DiffSurface({ context, diff, uri, reading, wrap, jumps, blocks, openFil
   return <div className="git-editor" ref={element} />;
 }
 
-export function DiffView({ context, file, uri, navigate, back, forward }: { context: UiContext; file: HistoryEntry; uri: GitUri; navigate: Navigate; back?: () => void; forward?: () => void }) {
+export function DiffView({ context, file, uri, navigate, back, forward, known }: { context: UiContext; file: HistoryEntry; uri: GitUri; navigate: Navigate; back?: () => void; forward?: () => void; known?: (path: string) => boolean }) {
   const jumps = useRef<Jump>(undefined);
   const [layout, setLayout] = useState(readLayout);
   const key = fileKey(file);
@@ -297,7 +297,7 @@ export function DiffView({ context, file, uri, navigate, back, forward }: { cont
   };
 
   return <section className="editor editor-diff" aria-label="Git 差异">
-    <Navigation context={context} file={{ ...file, path: worktreePath }} address={file.path} navigate={navigate} back={back} forward={forward}
+    <Navigation context={context} file={{ ...file, path: worktreePath }} address={file.path} navigate={navigate} back={back} forward={forward} known={known}
       dirty={false} refresh={() => setRefresh(value => value + 1)} refreshTitle="重读差异"
       menu={<>
         <button className="editor-icon" aria-label="差异设置" title={`差异设置${blocks ? `（${blocks} 处改动）` : ''}`} onClick={() => setMenu(true)}>

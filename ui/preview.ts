@@ -862,7 +862,7 @@ const numberBaselines = ViewPlugin.fromClass(class {
   }
 });
 
-export function markdownPreview(context: UiContext, file: FileClick, navigate: (file: FileClick) => void) {
+export function markdownPreview(context: UiContext, file: FileClick, navigate: (file: FileClick) => void, known?: (path: string) => boolean) {
   const images = new Map<string, Promise<string>>();
   const base = directoryOf(file);
   const loadImage = async (url: string) => {
@@ -936,8 +936,13 @@ export function markdownPreview(context: UiContext, file: FileClick, navigate: (
       }
       let path = href.split(/[?#]/)[0];
       try { path = decodeURIComponent(path); } catch {}
-      void context.ui.request<FileClick>('resolve', { machine: file.machine, base, path })
-        .then(target => { if (current()) navigate(target); })
+      void context.ui.request<FileClick & { missing?: boolean }>('resolve', { machine: file.machine, base, path })
+        .then(target => {
+          if (!current()) return;
+          // A path this tab has never shown is checked; one it has shown before opens even when it is gone now.
+          if (target.missing && !known?.(target.path)) { context.notify.error(`路径不存在: ${target.path}`); return; }
+          navigate(target);
+        })
         .catch((problem: Error) => { if (current()) context.notify.error(problem.message); });
     };
     dom.addEventListener('click', follow, capture);

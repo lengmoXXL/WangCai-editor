@@ -142,7 +142,7 @@ const keptShare = () => {
 const wrapKey = 'editor-wrap';
 const keptWrap = () => localStorage.getItem(wrapKey) === 'true';
 
-function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, workspace, workspaceLoading }: { context: UiContext; file: HistoryEntry; opened: OpenFile; peeking: boolean; navigate: Navigate; preview: boolean; wrap: boolean; workspace?: FileClick; workspaceLoading: boolean }) {
+function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, workspace, workspaceLoading, known }: { context: UiContext; file: HistoryEntry; opened: OpenFile; peeking: boolean; navigate: Navigate; preview: boolean; wrap: boolean; workspace?: FileClick; workspaceLoading: boolean; known?: (path: string) => boolean }) {
   const element = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLDivElement>(null);
   const divider = useRef<HTMLDivElement>(null);
@@ -167,7 +167,7 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
   const server = useMemo(() => new Compartment(), []);
   const previewComp = useMemo(() => new Compartment(), []);
   const wrapping = useMemo(() => new Compartment(), []);
-  const previewExtension = useMemo(() => preview ? markdownPreview(context, file, navigate) : [], [preview, context, key, navigate]);
+  const previewExtension = useMemo(() => preview ? markdownPreview(context, file, navigate, known) : [], [preview, context, key, navigate, known]);
   // A replacement session needs a new extension even when the file stays open.
   const link = useMemo(() => (options && services ? services.extension(options, () => opened.buffer.text!) : []), [options, session, opened]);
   useEffect(() => {
@@ -408,7 +408,7 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
   </>;
 }
 
-function FileView({ context, file, navigate, back, forward, openSearch, peeking, onRead, workspace, workspaceLoading }: PageProps & { peeking: boolean; onRead: (key: string) => void; workspace?: FileClick; workspaceLoading: boolean }) {
+function FileView({ context, file, navigate, back, forward, openSearch, peeking, onRead, workspace, workspaceLoading, known }: PageProps & { peeking: boolean; onRead: (key: string) => void; workspace?: FileClick; workspaceLoading: boolean }) {
   const [opened, setOpened] = useState<OpenFile>();
   const buffer = opened?.buffer;
   const [, redraw] = useReducer((n: number) => n + 1, 0);
@@ -440,10 +440,10 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
   return <section className="editor" aria-label="编辑器">
     <Navigation context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} dirty={buffer?.dirty ?? false} dirtyFailed={buffer?.writeFailed ?? false}
       markdown={markdown} preview={preview} togglePreview={() => setPreviewEnabled(on => !on)} wrap={wrap} toggleWrap={toggleWrap}
-      refresh={() => buffer?.read()} lsp={<LspStatus file={file} workspace={workspace} />} />
+      refresh={() => buffer?.read()} lsp={<LspStatus file={file} workspace={workspace} />} known={known} />
     <div className="editor-main">
       {opened && opened.buffer.text !== undefined
-        ? <EditorPage context={context} file={file} opened={opened} peeking={peeking} navigate={navigate} preview={preview} wrap={wrap} workspace={workspace} workspaceLoading={workspaceLoading} />
+        ? <EditorPage context={context} file={file} opened={opened} peeking={peeking} navigate={navigate} preview={preview} wrap={wrap} workspace={workspace} workspaceLoading={workspaceLoading} known={known} />
         : !readSettled && <div className="file-message">正在读取…</div>}
     </div>
   </section>;
@@ -467,7 +467,7 @@ function EmptyPage({ context, base, navigate, loading, failed, retry, openSearch
 }
 
 // Search can preview a file while the history still points to the visited entry.
-function Body({ context, navigate, back, forward, openSearch, workspace, loading, scopeFailed, retryScope, file, comparison, read, onRead, visited, searching, closeSearch, peek, accept, restoreFocus }: Omit<PageProps, 'file'> & {
+function Body({ context, navigate, back, forward, openSearch, workspace, loading, scopeFailed, retryScope, file, comparison, read, onRead, visited, searching, closeSearch, peek, accept, restoreFocus, known }: Omit<PageProps, 'file'> & {
   workspace?: FileClick; loading: boolean; scopeFailed: boolean; retryScope: () => void; file?: HistoryEntry; comparison?: GitUri; read: boolean; onRead: (key: string) => void; visited?: HistoryEntry;
   searching: boolean; closeSearch: () => void; peek: (file: FileClick) => void; accept: (file: FileClick) => void; restoreFocus: () => void;
 }) {
@@ -480,8 +480,8 @@ function Body({ context, navigate, back, forward, openSearch, workspace, loading
         still waits for a workspace that is there. */}
     {!file ? <EmptyPage context={context} base={workspace} navigate={navigate} loading={loading} failed={scopeFailed} retry={retryScope} openSearch={openSearch} />
       : comparison
-      ? <DiffView key={key} context={context} file={file} uri={comparison} navigate={navigate} back={back} forward={forward} />
-      : <FileView key={key} context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} peeking={searchOpen} onRead={onRead} workspace={workspace} workspaceLoading={loading} />}
+      ? <DiffView key={key} context={context} file={file} uri={comparison} navigate={navigate} back={back} forward={forward} known={known} />
+      : <FileView key={key} context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} peeking={searchOpen} onRead={onRead} workspace={workspace} workspaceLoading={loading} known={known} />}
     {searchOpen && <Search context={context} services={services} visited={visited} workspace={searchBase} workspaceLoading={loading}
       visitedReady={!!visited && read && key === fileKey(visited)} peek={peek} navigate={accept} close={closeSearch} />}
   </div>;
@@ -497,6 +497,8 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
   histories.set(key, history);
   const view: { searching: boolean; preview?: { location: string; entry: HistoryEntry } } = { searching: false };
   const showing = () => view.preview?.entry ?? history.entries[history.index];
+  // A path this tab has shown before is not checked again when it is opened once more.
+  const known = (path: string) => history.entries.some((entry) => entry.path === path);
   const push = (file: HistoryEntry, commitPreview = false) => {
     const standing = history.entries[history.index];
     const same = standing && fileKey(standing) === fileKey(file) && standing.type === file.type && (standing.side ?? 'b') === (file.side ?? 'b');
@@ -606,7 +608,7 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
         back={canStep(-1) ? () => step(-1) : undefined} forward={canStep(1) ? () => step(1) : undefined}
         openSearch={openSearch} workspace={workspace} loading={loading} scopeFailed={scopeFailed} retryScope={() => resolveScope(front)}
         file={file} comparison={comparison} read={read} onRead={onRead} visited={history.entries[history.index]}
-        searching={view.searching} closeSearch={closeSearch} peek={peek} accept={accept} restoreFocus={restoreFocus} />);
+        searching={view.searching} closeSearch={closeSearch} peek={peek} accept={accept} restoreFocus={restoreFocus} known={known} />);
     };
     const finishScope = (resolved?: FileClick) => {
       workspace = resolved;

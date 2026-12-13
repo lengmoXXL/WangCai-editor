@@ -4,7 +4,7 @@ import { directoryOf, type FileClick, type HistoryEntry, type SyntaxStatus } fro
 
 // An explicit departure lets Back return to the jump site.
 export type Navigate = (file: HistoryEntry, departure?: HistoryEntry) => void;
-export type PageProps = { context: UiContext; file: HistoryEntry; navigate: Navigate; back?: () => void; forward?: () => void; openSearch?: () => void };
+export type PageProps = { context: UiContext; file: HistoryEntry; navigate: Navigate; back?: () => void; forward?: () => void; openSearch?: () => void; known?: (path: string) => boolean };
 
 // The host dispatches keyboard events to the plugin root.
 export const pageOf = (element: HTMLElement | null) => element?.closest<HTMLElement>('[data-plugin]');
@@ -15,7 +15,7 @@ export const Glass = ({ className }: { className?: string }) => (
   <svg className={className} viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4" /><path d="m10 10 4 4" /></svg>
 );
 
-export function Address({ context, base, navigate, address }: { context: UiContext; base?: FileClick; navigate: (file: FileClick) => void; address?: string }) {
+export function Address({ context, base, navigate, address, known }: { context: UiContext; base?: FileClick; navigate: (file: FileClick) => void; address?: string; known?: (path: string) => boolean }) {
   const shown = address ?? base?.path ?? '';
   const [path, setPath] = useState(shown);
   const request = useRef(0);
@@ -26,9 +26,14 @@ export function Address({ context, base, navigate, address }: { context: UiConte
     // A git URI identifies a comparison outside the filesystem namespace.
     if (path.startsWith('git://')) { navigate({ type: 'file', machine: base.machine, path }); return; }
     const id = ++request.current;
-    void context.ui.request<FileClick>('resolve', { machine: base.machine, path, base: directoryOf(base) })
-      .then((file) => { if (id === request.current) navigate(file); })
-      .catch((problem: Error) => { if (id === request.current) context.notify.error(problem.message); });
+    void context.ui.request<FileClick & { missing?: boolean }>('resolve', { machine: base.machine, path, base: directoryOf(base) })
+      .then((file) => {
+        if (id !== request.current) return;
+        // A path this tab has never shown is checked; one it has shown before opens even when it is gone now.
+        if (file.missing && !known?.(file.path)) { context.notify.error(`路径不存在: ${file.path}`); setPath(shown); return; }
+        navigate(file);
+      })
+      .catch((problem: Error) => { if (id === request.current) { context.notify.error(problem.message); setPath(shown); } });
   }}>
     <input className="editor-path" aria-label="路径" title={shown} value={path} spellCheck={false}
       onFocus={(event) => event.currentTarget.select()}
@@ -104,7 +109,7 @@ export function Overlay({ className, role, label, at, onClose, children }: {
   </>;
 }
 
-export function Navigation({ context, file, navigate, back, forward, openSearch, dirty, dirtyFailed, markdown, preview, togglePreview, wrap, toggleWrap, refresh, lsp, menu, refreshTitle, address }: PageProps & {
+export function Navigation({ context, file, navigate, back, forward, openSearch, dirty, dirtyFailed, markdown, preview, togglePreview, wrap, toggleWrap, refresh, lsp, menu, refreshTitle, address, known }: PageProps & {
   dirty: boolean; dirtyFailed?: boolean; markdown?: boolean; preview?: boolean; togglePreview?: () => void; wrap?: boolean; toggleWrap?: () => void; refresh: () => void;
   lsp?: ReactNode; menu?: ReactNode; refreshTitle?: string; address?: string;
 }) {
@@ -136,7 +141,7 @@ export function Navigation({ context, file, navigate, back, forward, openSearch,
         ? <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12 M2 8h8 M2 12h10" /></svg>
         : <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m5.5 4-3.5 4 3.5 4 M10.5 4l3.5 4-3.5 4" /></svg>}
     </button>}
-    <Address context={context} base={file} navigate={navigate} address={address} />
+    <Address context={context} base={file} navigate={navigate} address={address} known={known} />
     {dirty && <span className={dirtyFailed ? 'editor-dirty failed' : 'editor-dirty'} role="status"
       aria-label={dirtyFailed ? '写回失败' : '有未写回的改动'} title={dirtyFailed ? '写回失败，解决后按 :w 重试' : '有未写回的改动'}>*</span>}
     <div className="editor-tail">

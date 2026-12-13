@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdirSync, statSync, writeFileSync } = require('node:fs');
+const { mkdirSync, statSync, unlinkSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { activeLineBox, backButton, clickFile, codeContent, codeShowing, collectErrors, createWorkspace, cursorAt, drawnCloseButtons, drawnLines, editorFocused, editorPanels, editorPlugin, editorTab, editorView, filesColumn, filesPlugin, forwardButton, goToPath, landedOn, lineBoxes, lineShown, lists, machine, notification, openDirectoryButton, openEditorWorkspace, openWorkspaces, refreshButton, selectionClass, selectionMarks, showAfter, showFile, shownPanel, shows, showWritten, storedHistory, typePath, viewMenu, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
 const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
@@ -53,13 +53,24 @@ test('a file link opens as its text, and a path that cannot be read says so', { 
   // A page is a file like any other here: its own text is what is drawn.
   await showFile(shownPanel(page), markdown, markdownLine);
   await page.screenshot({ path: 'test/output/screenshots/editor-text.png' });
-  // A file the editor cannot show as text says why in its page; only a path that cannot be opened is a card.
   // A file the editor cannot show as text says why in a card; its page stays empty.
   await goToPath(shownPanel(page), binary);
   await notification(page, 'error').filter({ hasText: '暂不支持二进制或非 UTF-8 文件' }).waitFor();
   assert.equal(await shownPanel(page).locator('.file-message').count(), 0);
   await goToPath(shownPanel(page), join(home, 'missing.ts'));
   await notification(page, 'error').filter({ hasText: '路径不存在' }).waitFor();
+  // A path that cannot be opened leaves the address where it was.
+  assert.equal(await shownPanel(page).locator('.editor-path').inputValue(), binary);
+  assert.deepEqual(errors, []);
+}));
+
+test('a path the tab has shown opens again even after it is deleted', { timeout: 120000 }, () => withWindow('wangcai-editor-known-missing', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'known.txt');
+  await showWritten(page, file, 'known\n', 'known');
+  unlinkSync(file);
+  await goToPath(shownPanel(page), file);
+  await notification(page, 'error').filter({ hasText: '文件不存在' }).waitFor();
+  assert.equal(await shownPanel(page).locator('.editor-path').inputValue(), file);
   assert.deepEqual(errors, []);
 }));
 

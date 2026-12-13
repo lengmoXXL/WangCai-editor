@@ -37,8 +37,8 @@ test('address resolution uses the requested machine and directory, and releases 
       { type: 'directory', machine, path: '/work' });
     assert.deepEqual(await resolve({ machine, workspaceId: 'work' }),
       { type: 'directory', machine, path: '/work' });
-    await assert.rejects(resolve({ machine, path: 'missing', base: '/work' }),
-      (error) => error.message.includes('/work/missing'));
+    assert.deepEqual(await resolve({ machine, path: 'missing', base: '/work' }),
+      { type: 'file', machine, path: '/work/missing', missing: true });
     assert.deepEqual(paths, ['/work/file.md', '/work/notes with spaces.md', '/work', '/work', '/work/missing']);
     assert.equal(disconnected, 5);
   } finally {

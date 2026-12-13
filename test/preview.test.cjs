@@ -1,8 +1,8 @@
 const { after, afterEach, before, describe, test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
+const { mkdirSync, readFileSync, unlinkSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { editorPlugin, lists, showWritten, shownPanel, drawnLines, lineBoxes, cursorAt, tableGrid, tableCells, pickedCells, taskBoxes, taskMarkers, taskCentreDelta, selectionMarks, clearClipboard, clipboardText, codeContent, backButton, landedOn, waitForPath, collectErrors } = require('./editor-ui.cjs');
+const { editorPlugin, lists, showWritten, showFile, shownPanel, drawnLines, lineBoxes, cursorAt, tableGrid, tableCells, pickedCells, taskBoxes, taskMarkers, taskCentreDelta, selectionMarks, clearClipboard, clipboardText, codeContent, backButton, landedOn, waitForPath, notification, collectErrors } = require('./editor-ui.cjs');
 const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
 
 // The header's switch between the rendered page and its source, and the marks the live preview draws.
@@ -1016,6 +1016,34 @@ test('a page scrolled past the parsed region renders without a click', { timeout
   // Scroll to the bottom without touching the editor; the far heading must render on its own.
   await shownPanel(page).locator('.cm-scroller').evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await until(async () => (await md(page, 'cm-md-h2').allInnerTexts()).some((t) => t.includes('Section 6000')), { timeout: 30000 });
+  assert.deepEqual(errors, []);
+}));
+
+test('a link to a note the tab has shown opens it even after it is deleted', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-known-missing', lists, async ({ home, page, errors }) => {
+  const other = join(home, 'other.md');
+  const file = join(home, 'note.md');
+  await showWritten(page, other, '# Other\n', 'Other');
+  writeFileSync(file, '# Note\n\n[other](./other.md)\n\ntail\n');
+  await showFile(shownPanel(page), file, 'tail');
+  const panel = shownPanel(page);
+  await md(page, 'cm-md-link').first().click();
+  await landedOn(page, other, '# Other');
+  await backButton(page).click();
+  await waitForPath(panel, file);
+  unlinkSync(other);
+  await md(page, 'cm-md-link').first().click();
+  await notification(page, 'error').filter({ hasText: '文件不存在' }).waitFor();
+  assert.equal(await panel.locator('.editor-path').inputValue(), other);
+  assert.deepEqual(errors, []);
+}));
+
+test('a link to a file that is not there keeps the page and says why', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-missing-link', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'note.md');
+  await showWritten(page, file, '# Note\n\n[gone](./missing.md)\n\ntail\n', 'tail');
+  const panel = shownPanel(page);
+  await md(page, 'cm-md-link').first().click();
+  await notification(page, 'error').filter({ hasText: '路径不存在' }).waitFor();
+  assert.equal(await panel.locator('.editor-path').inputValue(), file);
   assert.deepEqual(errors, []);
 }));
 
