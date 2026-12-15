@@ -47,18 +47,23 @@
 a.cm-md-link { cursor: pointer; }
 /* The gutter's padding is the whole margin to the text and the page divider the whole margin on the other side, so a
    line's own padding goes: the text runs from the one to the other. The lines the preview pads as blocks of their own
-   — a code block, its source and a quote — keep that padding, which lies inside the block rather than in either
-   margin; their rules name the line class as well, since CodeMirror's own line padding would otherwise outrank them. */
-.cm-line:not(.cm-md-codeblock):not(.cm-md-codeblock-source):not(.cm-md-quote) { padding: 0; }
+   — a code block and a quote — keep that padding, which lies inside the block rather than in either margin; their
+   rules name the line class as well, since CodeMirror's own line padding would otherwise outrank them. */
+.cm-line:not(.cm-md-codeblock):not(.cm-md-quote) { padding: 0; }
 .cm-editor .cm-line.cm-md-quote { border-left: 2px solid var(--wc-accent); padding: 0 0 0 8px; background: color-mix(in srgb, var(--wc-accent) 8%, transparent); color: var(--wc-muted); font-style: italic; }
-.cm-editor .cm-line.cm-md-codeblock { background: var(--wc-overlay); border-left: 1px solid var(--wc-border); border-right: 1px solid var(--wc-border); padding: 0 12px; }
-.cm-editor .cm-line.cm-md-codeblock-top { border-top: 1px solid var(--wc-border); border-radius: 2px 2px 0 0; padding-top: 6px; }
-.cm-editor .cm-line.cm-md-codeblock-lang { border-bottom: 1px solid var(--wc-border); padding-bottom: 4px; }
-.cm-editor .cm-line.cm-md-codeblock-start { padding-top: 4px; }
-.cm-editor .cm-line.cm-md-codeblock-bottom { border-bottom: 1px solid var(--wc-border); border-radius: 0 0 2px 2px; padding-bottom: 6px; }
-/* The block's source keeps the block's inset, so its text does not slide when the caret enters the block: the border
-   the block draws on its left is kept as well, in a colour that draws nothing. */
-.cm-editor .cm-line.cm-md-codeblock-source { padding: 0 12px; border-left: 1px solid transparent; }
+/* The box's rule is drawn over its lines, so the frame takes no room away from the code. */
+.cm-editor .cm-line.cm-md-codeblock { position: relative; background: var(--wc-overlay); padding: 0 12px; }
+.cm-editor .cm-line.cm-md-codeblock::before { content: ''; position: absolute; inset: 0; box-sizing: border-box; pointer-events: none; border-left: 1px solid var(--wc-border); border-right: 1px solid var(--wc-border); border-radius: inherit; }
+.cm-editor .cm-line.cm-md-codeblock-top { border-radius: 2px 2px 0 0; padding-top: 6px; }
+.cm-editor .cm-line.cm-md-codeblock-top::before { border-top: 1px solid var(--wc-border); }
+.cm-editor .cm-line.cm-md-codeblock-lang { padding-bottom: 4px; }
+.cm-editor .cm-line.cm-md-codeblock-lang::before { border-bottom: 1px solid var(--wc-border); }
+.cm-editor .cm-line.cm-md-codeblock-start { padding-top: 6px; }
+.cm-editor .cm-line.cm-md-codeblock-bottom { border-radius: 0 0 2px 2px; padding-bottom: 6px; }
+.cm-editor .cm-line.cm-md-codeblock-bottom::before { border-bottom: 1px solid var(--wc-border); }
+.cm-editor .cm-line.cm-md-codeblock-top.cm-md-codeblock-bottom { border-radius: 2px; }
+/* A fence row has no text once the block is rendered; it stays in the document for cursor motion without taking a row. */
+.cm-editor .cm-line.cm-md-codeblock-hidden { height: 0; min-height: 0; padding: 0; overflow: hidden; font-size: 0; line-height: 0; }
 .cm-md-code-lang { color: var(--wc-muted); font-size: 0.85em; }
 /* The rule's line is a row of exactly one line, whatever the font: the buffers CodeMirror draws beside the widget take
    no height, and the rule itself is the line's only content, drawn at the middle of the row. The line class is named

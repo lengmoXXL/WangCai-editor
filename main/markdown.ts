@@ -110,10 +110,35 @@ export function markdownTree(source: string, root: Node, captures: Map<number, s
   };
   const block = (node: Node): SyntaxToken[] => {
     const { type, startIndex: from } = node;
-    const end = Math.min(source.length, node.endIndex);
+    let end = Math.min(source.length, node.endIndex);
+    let namedChildren = node.namedChildren;
+    let trailing: Node[] = [];
+    if (type === 'indented_code_block') {
+      const continuations = node.namedChildren.filter(child => child.type === 'block_continuation');
+      const insideContinuation = (index: number) => continuations.some(child => index >= child.startIndex && index < child.endIndex);
+      let lastContentEnd = from, lineStart = from;
+      while (lineStart < end) {
+        const newline = source.indexOf('\n', lineStart);
+        const lineEnd = newline < 0 || newline > end ? end : newline;
+        let hasContent = false;
+        for (let index = lineStart; index < lineEnd; index += 1) {
+          if (!insideContinuation(index) && source[index] !== ' ' && source[index] !== '\t') {
+            hasContent = true;
+            break;
+          }
+        }
+        if (hasContent) lastContentEnd = lineEnd;
+        lineStart = lineEnd + 1;
+      }
+      end = lastContentEnd;
+      trailing = node.namedChildren.filter(child => child.startIndex >= end);
+      namedChildren = node.namedChildren.filter(child => child.startIndex < end);
+    }
     const to = source.slice(from, end).trimEnd().length + from;
     if (type === 'block_quote_marker' || type === 'block_continuation') {
-      return [...source.slice(from, end).matchAll(/>/g)].map(match => ({ name: 'QuoteMark', from: from + match.index, to: from + match.index + 1 }));
+      return [...source.slice(from, end).matchAll(/>[\t ]?/g)].map(match => ({
+        name: 'QuoteMark', from: from + match.index, to: from + match.index + match[0].length,
+      }));
     }
     if (type === 'inline' || type === 'pipe_table_cell') {
       const text = textWithoutPrefixes(node, to);
@@ -159,8 +184,12 @@ export function markdownTree(source: string, root: Node, captures: Map<number, s
         }));
       }
       let fenceEnd = to;
+      let fenceTrailing: Node[] = [];
       if (closing) {
-        children.push(...block(closing));
+        const closingTokens = block(closing);
+        children.push(...closingTokens);
+        fenceEnd = closingTokens.at(-1)?.to ?? closing.endIndex;
+        fenceTrailing = node.namedChildren.filter(child => child.type === 'block_continuation' && child.startIndex >= closing.endIndex);
       } else {
         fenceEnd = end;
         if (source[end - 1] === '\n') {
@@ -170,9 +199,9 @@ export function markdownTree(source: string, root: Node, captures: Map<number, s
           if (container?.type !== 'document') fenceEnd -= 1;
         }
       }
-      return [{ name: 'FencedCode', from, to: fenceEnd, children }];
+      return [{ name: 'FencedCode', from, to: fenceEnd, children }, ...fenceTrailing.flatMap(block)];
     }
-    const children = node.namedChildren.flatMap(block);
+    const children = namedChildren.flatMap(block);
     if (type === 'section') return children;
     const atx = /^atx_h([1-6])_marker$/.exec(node.firstNamedChild?.type ?? '')?.[1];
     const setext = /^setext_h([12])_underline$/.exec(node.lastNamedChild?.type ?? '')?.[1];
@@ -190,8 +219,8 @@ export function markdownTree(source: string, root: Node, captures: Map<number, s
     const token = { name, from, to: type === 'document' ? source.length : Math.max(to, children.at(-1)?.to ?? to), capture, children };
     // A task marker read off a paragraph's inline stands beside the paragraph, where the grammar puts its own.
     const [task, ...rest] = children;
-    if (task?.name !== 'Task') return [token];
-    return [task, { ...token, from: task.to, children: rest }];
+    const tokens = task?.name !== 'Task' ? [token] : [task, { ...token, from: task.to, children: rest }];
+    return [...tokens, ...trailing.flatMap(block)];
   };
   const tree = block(root)[0];
   return Promise.all(pending).then(() => tree);

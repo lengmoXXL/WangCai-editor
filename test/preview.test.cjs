@@ -511,7 +511,7 @@ test('every rendered block starts where the line number gutter ends, and each nu
       // A line the preview does not pad as a block of its own keeps no padding of its own either, while a code block
       // and a quote are padded as the blocks they are, which CodeMirror's own line padding would otherwise outrank.
       for (const pad of plain) assert.equal(pad, '0px', `a plain line is padded ${pad}`);
-      assert.deepEqual(code, ['6px 12px 4px', '4px 12px 6px']);
+      assert.deepEqual(code, ['6px 12px 4px', '6px 12px 6px']);
       assert.deepEqual(quote, ['0px 0px 0px 8px']);
       // A heading lifts its line, a code block pads it, a heading may wrap, and a picture may stand alone: the number
       // stays on the foot of the line's first text or picture.
@@ -648,6 +648,111 @@ describe('Markdown code block previews', () => {
     const spans = md(page, 'cm-md-codeblock').locator('span');
     for (const [, , text] of samples) await spans.filter({ hasText: text }).waitFor();
   });
+
+  test('every code block draws one clean box without fence rows or container prefixes', { timeout: 120000 }, async () => {
+    const file = join(home, 'codeboxes.md');
+    const source = [
+      '# T', '',
+      '```ts', 'const a = 1;', '```', '',
+      '```', 'plain', '```', '',
+      '  ```ts', '  const shifted = 1;', '  ```', '',
+      '> ```js', '> const q = 1;', '>   const indent = 2;', '> ```', '',
+      '>   ```js', '>   const quoteOdd = 1;', '>   ```', '',
+      '- item', '',
+      '    ```js', '    const nestedFence = 1;', '    ```', '',
+      '  ```js', '  const listed = 1;', '  ```', '',
+      '- ```js', '  const marked = 1;', '  ```', '',
+      'text', '',
+      '    indented', '      extra', '',
+      '```js', '```', '',
+      '```', '```', '',
+      'tail',
+    ].join('\n');
+    await showWritten(page, file, source, 'tail');
+    await lineBoxes(shownPanel(page)).filter({ hasText: 'tail' }).click();
+    await until(async () => (await md(page, 'cm-md-codeblock-hidden').count()) > 0);
+    // Closed and unnamed fences still keep their source lines for cursor motion, but take no row of the page.
+    const hidden = await md(page, 'cm-md-codeblock-hidden').evaluateAll((lines) => lines.map((line) => line.getBoundingClientRect().height));
+    assert.ok(hidden.length >= 7);
+    for (const height of hidden) assert.equal(height, 0);
+    const rows = await md(page, 'cm-md-codeblock').evaluateAll((lines) => lines.map((line) => ({
+      cls: line.className, text: line.textContent, height: line.getBoundingClientRect().height,
+      italic: getComputedStyle(line).fontStyle,
+      left: line.textContent ? (() => { const range = document.createRange(); range.selectNodeContents(line); return range.getBoundingClientRect().left; })() : undefined,
+    })));
+    assert.deepEqual(rows.filter((row) => row.text).map((row) => row.text), [
+      'ts', 'const a = 1;', 'plain', 'ts', 'const shifted = 1;', 'js', 'const q = 1;', '  const indent = 2;',
+      'js', 'const quoteOdd = 1;', 'js', 'const nestedFence = 1;', 'js', 'const listed = 1;',
+      'js', 'const marked = 1;', 'indented', '  extra', 'js',
+    ]);
+    // The box replaces quote styling, every code line starts at the same inset, and empty fences draw the same box
+    // whether or not they name a language.
+    assert.ok(rows.every((row) => row.italic === 'normal' && !row.cls.includes('cm-md-quote')));
+    for (const row of rows.filter((row) => row.left !== undefined)) assert.ok(Math.abs(row.left - rows[1].left) < 0.5, `"${row.text}" starts at ${row.left} instead of ${rows[1].left}`);
+    const namedEmpty = rows.find((row) => row.text === 'js' && row.cls.includes('cm-md-codeblock-bottom'));
+    const unnamedEmpty = rows.find((row) => !row.text);
+    assert.ok(namedEmpty && unnamedEmpty);
+    assert.ok(Math.abs(namedEmpty.height - unnamedEmpty.height) < 0.5);
+  });
+
+  test('vertical motion steps onto a collapsed fence row and reveals the block', { timeout: 120000 }, async () => {
+    const file = join(home, 'codewalk.md');
+    await showWritten(page, file, '# T\n\n```\nplain\n```\n\ntail\n', 'tail');
+    await lineBoxes(shownPanel(page)).filter({ hasText: 'tail' }).click();
+    await until(async () => (await md(page, 'cm-md-codeblock-hidden').count()) === 2);
+    const active = () => shownPanel(page).locator('.cm-activeLine').evaluate((line) => line.textContent ?? '');
+    await page.keyboard.press('k');
+    await until(async () => (await active()) === '');
+    await page.keyboard.press('k');
+    await until(async () => (await active()) === '```');
+    await page.keyboard.press('k');
+    await until(async () => (await active()) === 'plain');
+    await page.keyboard.press('k');
+    await until(async () => (await active()) === '```');
+    await page.keyboard.press('k');
+    await until(async () => (await active()) === '');
+    await until(async () => (await md(page, 'cm-md-codeblock-hidden').count()) === 2);
+  });
+
+  test('nested quote and list code blocks keep their own indentation and raw markers', { timeout: 120000 }, async () => {
+    const file = join(home, 'codemixed.md');
+    const source = [
+      'para', '',
+      '- > ```js', '  >   const y = 2;', '  > ```', '',
+      '- >     indented', '',
+      '> -     quotelist', '>       cont', '',
+      '> ```js', '> const quoted = 1;', '> ```', '',
+      'tail',
+    ].join('\n');
+    await showWritten(page, file, source, 'tail');
+    await lineBoxes(shownPanel(page)).filter({ hasText: 'tail' }).click();
+    await until(async () => (await md(page, 'cm-md-codeblock-hidden').count()) > 0);
+    const text = await md(page, 'cm-md-codeblock').evaluateAll((lines) => lines.map((line) => line.textContent).filter(Boolean));
+    assert.deepEqual(text, ['js', '  const y = 2;', 'indented', 'quotelist', 'cont', 'js', 'const quoted = 1;']);
+    await lineBoxes(shownPanel(page)).filter({ hasText: 'const quoted = 1;' }).click();
+    await until(async () => (await lineBoxes(shownPanel(page)).filter({ hasText: '> ```js' }).count()) > 0);
+    assert.deepEqual(await md(page, 'cm-md-codeblock-source').evaluateAll((lines) => lines.map((line) => line.textContent)),
+      ['> ```js', '> const quoted = 1;', '> ```']);
+  });
+
+  test('quoted code blocks end before quoted prose and tabs follow source columns', { timeout: 120000 }, async () => {
+    const file = join(home, 'codequotes.md');
+    const source = [
+      'para', '',
+      '> ```js', '> const fenced = 1;', '> ```', '> fenced tail', '',
+      '>     const indented = 2;', '> indented tail', '',
+      '>   ```js', '> \tconst tight = 3;', '>   ```', '',
+      '> \t```js', '>     const wide = 4;', '> \t```', '',
+      'tail',
+    ].join('\n');
+    await showWritten(page, file, source, 'tail');
+    await lineBoxes(shownPanel(page)).filter({ hasText: 'tail' }).click();
+    await until(async () => (await md(page, 'cm-md-codeblock-hidden').count()) > 0);
+    const text = await md(page, 'cm-md-codeblock').evaluateAll((lines) => lines.map((line) => line.textContent).filter(Boolean));
+    assert.deepEqual(text, ['js', 'const fenced = 1;', 'const indented = 2;', 'js', 'const tight = 3;', 'js', '  const wide = 4;']);
+    const quoted = await md(page, 'cm-md-quote').evaluateAll((lines) => lines.map((line) => line.textContent));
+    assert.ok(quoted.includes('fenced tail') && quoted.includes('indented tail'));
+  });
 });
 
 test('Markdown code blocks keep their configured font size when edited', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-code-size', {
@@ -766,17 +871,19 @@ test('the caret inside a code block reads it as raw source and leaving renders i
   await until(async () => (await md(page, 'cm-md-codeblock-top').count()) > 0);
   assert.equal(await lineBoxes(shownPanel(page)).filter({ hasText: '```ts' }).count(), 0);
   assert.ok(await md(page, 'cm-md-codeblock').count() > 0);
-  // The source keeps the block's inset, so its text does not slide when the caret enters the block.
-  const textLeft = () => lineBoxes(shownPanel(page)).filter({ hasText: 'const a = 1;' }).evaluate((line) => {
+  // The raw source stays at the page margin with normal text, fences and code alike.
+  const textLeft = (line) => line.evaluate((el) => {
     const range = document.createRange();
-    range.selectNodeContents(line);
+    range.selectNodeContents(el);
     return range.getBoundingClientRect().left;
   });
-  const drawn = await textLeft();
+  const margin = await textLeft(lineBoxes(shownPanel(page)).filter({ hasText: 'tail' }));
   await lineBoxes(shownPanel(page)).nth(2).click();
   await until(async () => (await lineBoxes(shownPanel(page)).filter({ hasText: '```ts' }).count()) > 0);
-  const source = await textLeft();
-  assert.ok(Math.abs(source - drawn) < 0.5, `the source's text sits at ${source} instead of ${drawn}`);
+  const source = await textLeft(lineBoxes(shownPanel(page)).filter({ hasText: 'const a = 1;' }));
+  const fence = await textLeft(lineBoxes(shownPanel(page)).filter({ hasText: '```ts' }));
+  assert.ok(Math.abs(source - margin) < 0.5, `the source's text sits at ${source} instead of ${margin}`);
+  assert.ok(Math.abs(fence - margin) < 0.5, `the fence sits at ${fence} instead of ${margin}`);
   assert.equal(await md(page, 'cm-md-codeblock').count(), 0);
   assert.equal(await lineBoxes(shownPanel(page)).filter({ hasText: 'const a = 1;' }).locator('span').count(), 0);
   await lineBoxes(shownPanel(page)).filter({ hasText: 'tail' }).click();

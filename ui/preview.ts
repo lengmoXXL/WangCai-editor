@@ -412,6 +412,16 @@ class CodeLangWidget extends WidgetType {
   eq(other: CodeLangWidget) { return other.language === this.language; }
 }
 
+class SpacesWidget extends WidgetType {
+  constructor(readonly count: number) { super(); }
+  toDOM() {
+    const el = document.createElement('span');
+    el.textContent = ' '.repeat(this.count);
+    return el;
+  }
+  eq(other: SpacesWidget) { return other.count === this.count; }
+}
+
 const headingSize = /^ATXHeading([1-6])$/;
 
 const activeLines = (state: EditorState): Set<number> => {
@@ -423,12 +433,41 @@ const activeLines = (state: EditorState): Set<number> => {
   return active;
 };
 const rangeRevealed = (active: Set<number>, doc: Text, from: number, to: number): boolean => {
-  for (let l = doc.lineAt(from).number; l <= doc.lineAt(to).number; l += 1) if (active.has(l)) return true;
+  const first = doc.lineAt(from).number;
+  const last = doc.lineAt(Math.max(from, to - 1)).number;
+  for (let l = first; l <= last; l += 1) if (active.has(l)) return true;
   return false;
 };
 
 const savedReferences = new WeakMap<ReturnType<typeof syntaxTree>, Map<string, string>>();
 const referenceKey = (label: string) => label.replace(/[\t\n\r ]+/g, ' ').replace(/^ | $/g, '').toLowerCase().toUpperCase();
+
+// Markdown measures indentation in four-column tabs. These walk the leading whitespace of a source line that belongs
+// to a code block: the container markers are hidden, and the block's own indentation is taken off the code text.
+const tabWidth = 4;
+const advanceColumn = (column: number, char: string) => char === '\t' ? column + tabWidth - (column % tabWidth) : column + 1;
+const columnAt = (text: string, end: number) => {
+  let column = 0;
+  for (let i = 0; i < end; i += 1) column = advanceColumn(column, text[i]);
+  return column;
+};
+const columnsFrom = (text: string, start: number) => columnAt(text, text.length) - columnAt(text, start);
+const quoteEnd = (text: string, depth: number) => {
+  let at = 0;
+  for (let i = 0; i < depth; i += 1) {
+    const marker = /^[ \t]*>[\t ]?/.exec(text.slice(at));
+    if (!marker) break;
+    at += marker[0].length;
+  }
+  return at;
+};
+const quoteMarkersEnd = (text: string, depth: number) => {
+  if (depth <= 0) return 0;
+  const markers = [...text.matchAll(/>[\t ]?/g)].slice(0, depth);
+  if (!markers.length) return 0;
+  const last = markers[markers.length - 1];
+  return (last.index ?? 0) + last[0].length;
+};
 
 function render(state: EditorState, tree: Tree, from: number, to: number): DecorationSet {
   const doc = state.doc;
@@ -464,9 +503,17 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
 
   const ranges: Range<Decoration>[] = [];
   const opaque: { from: number; to: number }[] = [];
+  const codeLines = new Set<number>();
   // Opaque regions come from the whole tree: the decoration walk prunes link and image children, but code inside
-  // them must keep wiki syntax literal too.
-  tree.iterate({ from, to, enter(node) { if (wikiOpaque.has(node.name)) opaque.push({ from: node.from, to: node.to }); } });
+  // them must keep wiki syntax literal too. A block's own box replaces the quote styling of the container it sits in.
+  tree.iterate({ from, to, enter(node) {
+    if (wikiOpaque.has(node.name)) opaque.push({ from: node.from, to: node.to });
+    if (node.name === 'FencedCode' || node.name === 'CodeBlock') {
+      const first = doc.lineAt(node.from).number;
+      const last = doc.lineAt(Math.max(node.from, node.to - 1)).number;
+      for (let l = first; l <= last; l += 1) codeLines.add(l);
+    }
+  } });
   const mark = (from: number, to: number, cls: string, href?: string) => {
     if (from < to) ranges.push({ from, to, value: Decoration.mark(href
       ? { class: cls, tagName: 'a', attributes: { href, draggable: 'false' } }
@@ -575,6 +622,8 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
         return false;
       }
       if (name === 'ListMark') {
+        // A fence or indented block that starts on the marker's line draws its own box in place of the marker.
+        if (codeLines.has(doc.lineAt(from).number)) return;
         const content = node.node.nextSibling;
         const sameLine = content && content.from <= doc.lineAt(to).to ? content : null;
         if (sameLine?.name === 'Task') {
@@ -599,34 +648,96 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
       if (name === 'Blockquote') {
         const first = doc.lineAt(from).number;
         const last = doc.lineAt(to).number;
-        for (let l = first; l <= last; l += 1) line(doc.line(l).from, 'cm-md-quote');
+        for (let l = first; l <= last; l += 1) if (!codeLines.has(l)) line(doc.line(l).from, 'cm-md-quote');
         return;
       }
-      // A code block reads as raw source while the caret or a selection rests anywhere in it. Outside, a named fence keeps
-      // its language as the box's top row, ruled off from the code; an unnamed fence hides both fence rows, and an indented
-      // block boxes every line. The highlight is marked on top of the box's opaque background.
+      // A code block reads as raw source while the caret or a selection rests anywhere in it. Outside, every form draws
+      // the same box: fence rows take no room, a named fence keeps its language as the box's top row, and container
+      // markers or indentation are hidden so the code itself starts at the box's inset. The highlight goes over the box.
       if (name === 'FencedCode' || name === 'CodeBlock') {
+        const fenced = name === 'FencedCode';
         const first = doc.lineAt(from).number;
-        const last = doc.lineAt(to).number;
-        if (revealed(from, to)) {
-          for (let l = first; l <= last; l += 1) line(doc.line(l).from, 'cm-md-codeblock-source');
+        const last = doc.lineAt(Math.max(from, to - 1)).number;
+        const revealLast = to === doc.length && doc.line(doc.lines).from === doc.length && doc.lines > last ? doc.lines : last;
+        if (revealed(from, to) || (revealLast > last && active.has(revealLast))) {
+          for (let l = first; l <= revealLast; l += 1) line(doc.line(l).from, 'cm-md-codeblock-source');
           return false;
         }
-        const closing = name === 'FencedCode' ? node.node.lastChild : null;
-        const closed = closing?.name === 'CodeMark' && closing.from !== node.node.firstChild?.from;
-        const info = name === 'FencedCode' ? node.node.getChild('CodeInfo') : null;
+        let quoteDepth = 0;
+        for (let parent = node.node.parent; parent; parent = parent.parent) if (parent.name === 'Blockquote') quoteDepth += 1;
+        const opening = fenced ? node.node.firstChild : null;
+        const closing = fenced ? node.node.lastChild : null;
+        const closed = closing?.name === 'CodeMark' && closing.from !== opening?.from;
+        const info = fenced ? node.node.getChild('CodeInfo') : null;
         const language = info ? doc.sliceString(info.from, info.to).trim().split(/\s+/)[0] : '';
-        const boxFrom = name === 'FencedCode' ? first + 1 : first;
+        const boxFrom = fenced ? first + 1 : first;
         const boxTo = closed ? last - 1 : last;
+        const hasBody = boxFrom <= boxTo;
+        let contentIndent: number;
+        if (fenced) {
+          const openLine = doc.line(first);
+          const beforeInfo = doc.sliceString(openLine.from, opening ? opening.to : from);
+          const fenceAt = beforeInfo.search(/`{3,}|~{3,}/);
+          const prefix = fenceAt < 0 ? beforeInfo : beforeInfo.slice(0, fenceAt);
+          contentIndent = columnsFrom(prefix, quoteMarkersEnd(prefix, quoteDepth));
+        } else {
+          const firstLine = doc.line(first);
+          const prefix = doc.sliceString(firstLine.from, Math.max(firstLine.from, Math.min(firstLine.to, node.node.from)));
+          const containerStart = quoteMarkersEnd(prefix, quoteDepth);
+          const container = prefix.slice(containerStart);
+          // A block that starts after a list marker already carries its four columns of code indentation in the
+          // marker line; one on a continuation line takes the container width plus the four columns itself.
+          contentIndent = columnsFrom(prefix, containerStart) + (/[^ \t]/.test(container) ? 0 : 4);
+        }
+        const hideIndent = (ln: ReturnType<Text['line']>, start: number, limit: number) => {
+          let column = columnAt(ln.text, start), used = 0, at = start;
+          while (at < ln.text.length && used < limit) {
+            if (ln.text[at] === ' ') { used += 1; column += 1; at += 1; continue; }
+            if (ln.text[at] !== '\t') break;
+            const width = tabWidth - (column % tabWidth);
+            if (used + width <= limit) { used += width; column += width; at += 1; continue; }
+            replace(ln.from, ln.from + at + 1, new SpacesWidget(width - (limit - used)));
+            return;
+          }
+          if (at > 0) replace(ln.from, ln.from + at);
+        };
+        const hidePrefix = (ln: ReturnType<Text['line']>) => {
+          const quote = quoteEnd(ln.text, quoteDepth);
+          hideIndent(ln, quote, contentIndent);
+        };
         for (let l = first; l <= last; l += 1) {
           const ln = doc.line(l);
-          if ((closed && l === last) || (name === 'FencedCode' && l === first && !language)) { syntax(ln.from, ln.to); continue; }
+          if (fenced) {
+            if (l === first) {
+              if (language || !hasBody) {
+                let cls = 'cm-md-codeblock cm-md-codeblock-top';
+                if (language) cls += ' cm-md-codeblock-lang';
+                if (!hasBody) cls += ' cm-md-codeblock-bottom';
+                line(ln.from, cls);
+                if (language) syntax(ln.from, ln.to, new CodeLangWidget(language));
+                else replace(ln.from, ln.to);
+              } else {
+                line(ln.from, 'cm-md-codeblock-hidden');
+                syntax(ln.from, ln.to);
+              }
+              continue;
+            }
+            if (closed && l === last) {
+              line(ln.from, 'cm-md-codeblock-hidden');
+              syntax(ln.from, ln.to);
+              continue;
+            }
+          }
           let cls = 'cm-md-codeblock';
-          if (l === first) cls += ' cm-md-codeblock-top' + (name === 'FencedCode' ? ' cm-md-codeblock-lang' : '');
-          else if (l === boxFrom) cls += language ? ' cm-md-codeblock-start' : ' cm-md-codeblock-top';
+          if (l === boxFrom) cls += fenced ? (language ? ' cm-md-codeblock-start' : ' cm-md-codeblock-top') : ' cm-md-codeblock-top';
           if (l === boxTo) cls += ' cm-md-codeblock-bottom';
           line(ln.from, cls);
-          if (name === 'FencedCode' && l === first) syntax(ln.from, ln.to, new CodeLangWidget(language));
+          if (!fenced && l === first) {
+            const containerEnd = Math.max(0, Math.min(ln.text.length, node.node.from - ln.from));
+            hideIndent(ln, containerEnd, 4);
+          } else {
+            hidePrefix(ln);
+          }
         }
         const code = node.node.getChild('CodeText')?.firstChild;
         if (code) highlightTree(code.toTree(), { style: tags => highlightingFor(state, tags) },
@@ -664,6 +775,7 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
         return false;
       }
       if (name === 'EmphasisMark' || name === 'CodeMark' || name === 'StrikethroughMark' || name === 'QuoteMark') {
+        if (name === 'QuoteMark' && codeLines.has(doc.lineAt(from).number)) return;
         syntax(from, to);
         return;
       }
@@ -713,6 +825,15 @@ const previewDecorations = ViewPlugin.fromClass(class {
         if ((widget instanceof TableWidget || widget instanceof FrontmatterWidget)
             && widget.first <= Math.max(source.number, next) && doc.lineAt(to).number >= Math.min(source.number, next)) collapsed = true;
       });
+      const hiddenLine = (number: number) => {
+        const row = doc.line(number);
+        let hidden = false;
+        this.decorations.between(row.from, row.from, (_from, _to, value) => {
+          if (typeof value.spec.class === 'string' && value.spec.class.split(' ').includes('cm-md-codeblock-hidden')) hidden = true;
+        });
+        return hidden;
+      };
+      if (!collapsed && (hiddenLine(source.number) || hiddenLine(next))) collapsed = true;
       if (!collapsed) return moved;
       const row = doc.line(next);
       return EditorSelection.cursor(Math.min(row.to, row.from + start.head - source.from), start.assoc, undefined, moved.goalColumn);
@@ -772,19 +893,21 @@ const markdownPreviewKeys = keymap.of([
 // number laid out at the top floats off the text. Each one is moved onto the foot of its line's first visual line,
 // which CSS cannot reach from the gutter. A number set larger than the line's text has to rise to meet it, so the
 // shift is a transform and not padding.
-const fontDescents = new Map<string, number>();
-const descentOf = (node: Node) => {
+const fontMetrics = new Map<string, { ascent: number; descent: number }>();
+const metricsOf = (node: Node) => {
   const element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement!;
   const style = getComputedStyle(element);
   const font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-  let descent = fontDescents.get(font);
-  if (descent === undefined) {
+  let metrics = fontMetrics.get(font);
+  if (!metrics) {
     const paint = document.createElement('canvas').getContext('2d')!;
     paint.font = font;
-    fontDescents.set(font, descent = paint.measureText('0').fontBoundingBoxDescent);
+    const measured = paint.measureText('0');
+    fontMetrics.set(font, metrics = { ascent: measured.fontBoundingBoxAscent, descent: measured.fontBoundingBoxDescent });
   }
-  return descent;
+  return metrics;
 };
+const descentOf = (node: Node) => metricsOf(node).descent;
 // The baseline of a text node's first character, which is where its line starts; undefined when nothing is drawn.
 const baselineOf = (node: Node) => {
   const range = document.createRange();
@@ -805,6 +928,15 @@ const lineFoot = (line: HTMLElement) => {
   for (const picture of line.querySelectorAll('img:not(.cm-widgetBuffer)')) {
     const box = picture.getBoundingClientRect();
     if (box.height) return box.bottom;
+  }
+  // A blank code line still draws its padded box; its number sits on the baseline that line would have, not its top edge.
+  if (line.classList.contains('cm-md-codeblock')) {
+    const style = getComputedStyle(line);
+    const box = line.getBoundingClientRect();
+    const paddingTop = parseFloat(style.paddingTop), paddingBottom = parseFloat(style.paddingBottom);
+    const contentHeight = box.height - paddingTop - paddingBottom;
+    const { ascent, descent } = metricsOf(line);
+    return box.top + paddingTop + (contentHeight + ascent - descent) / 2;
   }
   return undefined;
 };
