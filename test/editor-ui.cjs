@@ -33,8 +33,6 @@ const editorTab = (page) => page.getByRole('tablist', { name: '侧栏标签页' 
 const sidebarPanels = (page) => page.locator('.sidebar-panel');
 const shownPanel = (page) => sidebarPanels(page).filter({ visible: true });
 
-const editorPanels = (page) => sidebarPanels(page).and(page.locator(`[data-plugin=${editorPlugin}]`));
-
 const filesColumn = (page, directory) => page.getByRole('navigation', { name: directory, exact: true });
 
 const collectErrors = (page, errors) => {
@@ -200,13 +198,8 @@ const search = async (scope, query) => {
 
 const openEditorWorkspace = async (page) => {
   await createWorkspace(page);
-  // Each workspace keeps a tab for every plugin it lists, drawn when the plugin registers. A sidebar hidden with no tab
-  // in front hides the next one too, so it is opened before waiting for the tab rather than after.
-  const toggle = page.getByRole('button', { name: '切换右侧栏' });
-  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
-  const tab = editorTab(page);
-  await tab.waitFor();
-  await tab.click();
+  // Every registered plugin keeps one permanent tab shared by the workspaces, drawn once a workspace is in front.
+  await editorTab(page).click();
 };
 
 const showWritten = async (page, path, body, line) => {
@@ -229,7 +222,6 @@ module.exports = {
   createWorkspace,
   editorTab,
   shownPanel,
-  editorPanels,
   filesColumn,
   collectErrors,
   notification,

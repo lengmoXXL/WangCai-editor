@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { mkdirSync, statSync, unlinkSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { activeLineBox, backButton, clickFile, closeWorkspace, codeContent, codeShowing, collectErrors, createWorkspace, cursorAt, drawnLines, editorFocused, editorPanels, editorPlugin, editorTab, filesColumn, filesPlugin, forwardButton, goToPath, landedOn, lineBoxes, lineShown, lists, machine, notification, openDirectoryButton, openEditorWorkspace, openWorkspaces, refreshButton, selectionClass, selectionMarks, showAfter, showFile, shownPanel, shows, showWritten, storedHistory, typePath, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
+const { activeLineBox, backButton, clickFile, closeWorkspace, codeContent, codeShowing, collectErrors, createWorkspace, cursorAt, drawnLines, editorFocused, editorPlugin, editorTab, filesColumn, filesPlugin, forwardButton, goToPath, landedOn, lineBoxes, lineShown, lists, machine, notification, openDirectoryButton, openEditorWorkspace, openWorkspaces, refreshButton, selectionClass, selectionMarks, showAfter, showFile, shownPanel, shows, showWritten, storedHistory, typePath, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
 const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
 
 const firstLine = 'const first = 1;';
@@ -354,20 +354,19 @@ test('navigation history recovers its position and follows workspace tab ownersh
     ({ page, close } = await open());
     collectErrors(page, errors);
   };
-  // A workspace keeps a tab for each plugin it lists, drawn when the plugin registers, and the clicks below go to that
-  // view, so the tab is waited for.
+  // Every workspace draws the permanent editor tab once its default content opens, and the clicks below go to it.
+  await createWorkspace(page);
+  const firstWorkspace = (await openWorkspaces(page))[0].id;
   await editorTab(page).waitFor();
   await openVisit(page, recoveredVisit, recoveredLine);
   await openVisit(page, middleVisit, middleLine);
   await openVisit(page, latestVisit, latestLine);
   await showAfter(page, backButton(page), middleLine);
-  assert.deepEqual((await storedHistory(page))[''], { entries: [recoveredVisit, middleVisit, latestVisit], index: 1 });
+  assert.deepEqual((await storedHistory(page))[firstWorkspace], { entries: [recoveredVisit, middleVisit, latestVisit], index: 1 });
   await reopen();
   await lineShown(page, middleLine);
   assert.ok(await backButton(page).isEnabled());
   assert.ok(await forwardButton(page).isEnabled());
-  await createWorkspace(page);
-  const firstWorkspace = (await openWorkspaces(page))[0].id;
   await openVisit(page, middleVisit, middleLine);
   await goToPath(shownPanel(page), code);
   await showAfter(page, backButton(page), middleLine);
@@ -375,11 +374,9 @@ test('navigation history recovers its position and follows workspace tab ownersh
   const secondWorkspace = (await openWorkspaces(page))[1].id;
   await openVisit(page, latestVisit, latestLine);
   const history = await storedHistory(page);
-  assert.ok(!('' in history));
   assert.deepEqual(history[firstWorkspace], { entries: [recoveredVisit, middleVisit, codeVisit], index: 1 });
   assert.deepEqual(history[secondWorkspace], { entries: [latestVisit], index: 0 });
   await reopen();
-  await editorPanels(page).nth(1).waitFor({ state: 'attached' });
   assert.deepEqual(await storedHistory(page), history);
   const workspaces = workspaceTabs(page);
   await workspaces.first().click();
@@ -413,6 +410,8 @@ test('navigation history recovers its position and follows workspace tab ownersh
   assert.ok(await back.isDisabled());
   assert.ok(await forward.isDisabled());
   await closeWorkspace(workspaces.last());
+  await until(async () => (await workspaceTabs(page).count()) === 1);
+  await until(async () => !(secondWorkspace in (await storedHistory(page))));
   const remaining = await storedHistory(page);
   assert.ok(!(secondWorkspace in remaining));
   assert.ok(firstWorkspace in remaining);
