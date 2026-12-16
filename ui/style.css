@@ -14,7 +14,7 @@
 .editor-divider:hover::before, .editor-divider:focus-visible::before { background: var(--wc-accent); }
 .editor-divider:focus-visible { outline: none; }
 .editor-icon svg, .search-glass { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
-.editor-header { position: relative; flex-shrink: 0; display: flex; align-items: center; gap: 4px; height: 32px; padding: 0 6px; border-bottom: 1px solid var(--wc-border); }
+.editor-header { position: relative; flex-shrink: 0; display: flex; align-items: center; gap: 4px; height: 29px; padding: 0 6px; border-bottom: 1px solid var(--wc-border); }
 .editor-icon { display: grid; place-items: center; flex-shrink: 0; width: 24px; height: 24px; padding: 4px; color: var(--wc-muted); background: transparent; border: 0; border-radius: 4px; cursor: pointer; }
 .editor-icon:hover:not(:disabled) { color: var(--wc-foreground); background: var(--wc-overlay); }
 .editor-icon:disabled { opacity: 0.35; cursor: default; }
