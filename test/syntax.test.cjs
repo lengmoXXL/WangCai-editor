@@ -6,7 +6,7 @@ const { createServer } = require('node:http');
 const { dirname, join } = require('node:path');
 const { once } = require('node:events');
 const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
-const { clickFile, editorView, lineBoxes, lists, machine, notification, openEditorWorkspace, shownPanel, showWritten, viewMenu } = require('./editor-ui.cjs');
+const { clickFile, editorTab, lineBoxes, lists, machine, notification, openEditorWorkspace, shownPanel, showWritten } = require('./editor-ui.cjs');
 const previousLanguageTable = require('./fixtures/tree-sitter-defaults-before-expansion.json');
 
 test('a configured grammar loads automatically and stays available across launches', { timeout: 120000 }, () => withHome('wangcai-editor-syntax', lists, async ({ home, open }) => {
@@ -87,7 +87,7 @@ test('a configured grammar loads automatically and stays available across launch
   writeFileSync(join(data, 'highlights.scm'), highlights);
   await close();
   const restored = await open();
-  await viewMenu(restored.page).getByRole('button', { name: editorView, exact: true, includeHidden: true }).waitFor({ state: 'attached' });
+  await editorTab(restored.page).waitFor();
   await clickFile(restored.page, { type: 'file', machine, path: file });
   await keywords(restored.page).waitFor();
   const restoredPanel = shownPanel(restored.page);
@@ -227,7 +227,7 @@ test('Bazel files use Starlark highlights after updating the generated language 
   assert.deepEqual(errors, []);
   await close();
   const restored = await open();
-  await viewMenu(restored.page).getByRole('button', { name: editorView, exact: true, includeHidden: true }).waitFor({ state: 'attached' });
+  await editorTab(restored.page).waitFor();
   await clickFile(restored.page, { type: 'file', machine, path: join(home, 'BUILD') });
   await shownPanel(restored.page).locator('.cm-content span').filter({ hasText: '"demo-build"' }).first().waitFor();
 }));

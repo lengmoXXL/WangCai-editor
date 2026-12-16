@@ -30,7 +30,6 @@ const createWorkspace = async (page) => {
 };
 
 const editorTab = (page) => page.getByRole('tablist', { name: '侧栏标签页' }).getByRole('tab', { name: editorView, exact: true });
-const drawnCloseButtons = (page) => page.locator('.sidebar-tab').filter({ visible: true }).locator('.close-tab');
 const sidebarPanels = (page) => page.locator('.sidebar-panel');
 const shownPanel = (page) => sidebarPanels(page).filter({ visible: true });
 
@@ -155,8 +154,6 @@ const forwardButton = (page) => page.getByRole('button', { name: '前进', exact
 const refreshButton = (scope) => scope.getByRole('button', { name: '刷新', exact: true });
 const openDirectoryButton = (page) => page.getByRole('button', { name: '打开所在目录', exact: true });
 
-const viewMenu = (page) => page.locator('#view-menu');
-
 const searchPanel = (scope) => scope.getByRole('dialog', { name: '搜索' });
 const searchInput = (scope) => searchPanel(scope).getByRole('textbox', { name: '搜索' });
 const searchRows = (scope) => searchPanel(scope).locator('.search-row');
@@ -203,10 +200,13 @@ const search = async (scope, query) => {
 
 const openEditorWorkspace = async (page) => {
   await createWorkspace(page);
-  const addTab = page.getByRole('button', { name: '新建侧栏标签页' });
-  if (!(await addTab.isVisible())) await page.getByRole('button', { name: '切换右侧栏' }).click();
-  await addTab.click();
-  await viewMenu(page).getByRole('button', { name: editorView, exact: true }).click();
+  // Each workspace keeps a tab for every plugin it lists, drawn when the plugin registers. A sidebar hidden with no tab
+  // in front hides the next one too, so it is opened before waiting for the tab rather than after.
+  const toggle = page.getByRole('button', { name: '切换右侧栏' });
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+  const tab = editorTab(page);
+  await tab.waitFor();
+  await tab.click();
 };
 
 const showWritten = async (page, path, body, line) => {
@@ -225,11 +225,9 @@ module.exports = {
   editorPlugin,
   filesPlugin,
   lists,
-  editorView,
   workspaceTabs,
   createWorkspace,
   editorTab,
-  drawnCloseButtons,
   shownPanel,
   editorPanels,
   filesColumn,
@@ -280,7 +278,6 @@ module.exports = {
   forwardButton,
   refreshButton,
   openDirectoryButton,
-  viewMenu,
   searchPanel,
   searchInput,
   searchRows,

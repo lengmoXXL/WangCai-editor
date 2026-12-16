@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { mkdirSync, statSync, unlinkSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { activeLineBox, backButton, clickFile, codeContent, codeShowing, collectErrors, createWorkspace, cursorAt, drawnCloseButtons, drawnLines, editorFocused, editorPanels, editorPlugin, editorTab, editorView, filesColumn, filesPlugin, forwardButton, goToPath, landedOn, lineBoxes, lineShown, lists, machine, notification, openDirectoryButton, openEditorWorkspace, openWorkspaces, refreshButton, selectionClass, selectionMarks, showAfter, showFile, shownPanel, shows, showWritten, storedHistory, typePath, viewMenu, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
+const { activeLineBox, backButton, clickFile, closeWorkspace, codeContent, codeShowing, collectErrors, createWorkspace, cursorAt, drawnLines, editorFocused, editorPanels, editorPlugin, editorTab, filesColumn, filesPlugin, forwardButton, goToPath, landedOn, lineBoxes, lineShown, lists, machine, notification, openDirectoryButton, openEditorWorkspace, openWorkspaces, refreshButton, selectionClass, selectionMarks, showAfter, showFile, shownPanel, shows, showWritten, storedHistory, typePath, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
 const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
 
 const firstLine = 'const first = 1;';
@@ -354,9 +354,9 @@ test('navigation history recovers its position and follows workspace tab ownersh
     ({ page, close } = await open());
     collectErrors(page, errors);
   };
-  // A plugin's menu entries are drawn when it registers its views, and the clicks below go to those views, so the entry
-  // is waited for; the menu is closed at this point, which is why the entry is asked for as attached.
-  await viewMenu(page).getByRole('button', { name: editorView, exact: true, includeHidden: true }).waitFor({ state: 'attached' });
+  // A workspace keeps a tab for each plugin it lists, drawn when the plugin registers, and the clicks below go to that
+  // view, so the tab is waited for.
+  await editorTab(page).waitFor();
   await openVisit(page, recoveredVisit, recoveredLine);
   await openVisit(page, middleVisit, middleLine);
   await openVisit(page, latestVisit, latestLine);
@@ -412,7 +412,7 @@ test('navigation history recovers its position and follows workspace tab ownersh
   await showAfter(page, onlyTab, latestLine);
   assert.ok(await back.isDisabled());
   assert.ok(await forward.isDisabled());
-  await drawnCloseButtons(page).last().click();
+  await closeWorkspace(workspaces.last());
   const remaining = await storedHistory(page);
   assert.ok(!(secondWorkspace in remaining));
   assert.ok(firstWorkspace in remaining);
