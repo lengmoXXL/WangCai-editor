@@ -83,7 +83,9 @@ class Frames {
 
 const bufferText = Facet.define<() => string>();
 const diagnostics = serverDiagnostics();
-type EditorFile = WorkspaceFile & { views: Set<EditorView>; diagnostics?: () => boolean };
+// A file whose last view goes away stays open briefly, so a jump back to it does not make the server read it again.
+const documentRetention = 30_000;
+type EditorFile = WorkspaceFile & { views: Set<EditorView>; diagnostics?: () => boolean; closing?: ReturnType<typeof setTimeout> };
 
 // The server opens one document per URI even when several workspace tabs display that file.
 class EditorWorkspace extends Workspace {
@@ -96,12 +98,13 @@ class EditorWorkspace extends Workspace {
     try { return publish(); } finally { this.reporting = undefined; }
   }
 
-  publishDiagnostics(uri: string, publish: () => boolean) {
+  publishDiagnostics(uri: string, version: number | null | undefined, publish: () => boolean) {
     const file = this.files.find(file => file.uri === uri);
     if (!file) return false;
     let handled = false;
     for (const view of file.views) if (this.showDiagnostics(view, publish)) handled = true;
-    if (handled) file.diagnostics = publish;
+    // A report that arrives while the file has no view is kept for the view that comes back, as long as it is current.
+    if (handled || (!file.views.size && (version == null || version === file.version))) file.diagnostics = publish;
     return handled;
   }
 
@@ -126,7 +129,14 @@ class EditorWorkspace extends Workspace {
 
   openFile(uri: string, languageId: string, view: EditorView) {
     const existing = this.files.find(file => file.uri === uri);
-    if (existing) {
+    // A document kept open with no view is taken back only while it still says what the server was told. An edit the
+    // server has not been sent closes it and opens the file again, as it would have been without the retention.
+    if (existing && !existing.views.size && !view.state.doc.eq(existing.doc)) {
+      clearTimeout(existing.closing);
+      this.files.splice(this.files.indexOf(existing), 1);
+      this.client.didClose(uri);
+    } else if (existing) {
+      clearTimeout(existing.closing);
       existing.views.add(view);
       // The view's LSP plugin finishes constructing after openFile returns.
       queueMicrotask(() => {
@@ -151,14 +161,31 @@ class EditorWorkspace extends Workspace {
   closeFile(uri: string, view: EditorView) {
     const file = this.files.find(file => file.uri === uri);
     if (!file || !file.views.delete(view) || file.views.size) return;
-    this.files.splice(this.files.indexOf(file), 1);
-    this.client.didClose(uri);
+    const close = () => {
+      this.files.splice(this.files.indexOf(file), 1);
+      this.client.didClose(uri);
+    };
+    if (!this.takesChanges) { close(); return; }
+    // Only opening the file again cancels this, and it cancels the close before it adds its view.
+    file.closing = setTimeout(close, documentRetention);
+  }
+
+  // A server that takes no changes is told what a file says only when it is opened, so a document kept for a later
+  // view would leave it reading an old text.
+  private get takesChanges() {
+    const sync = this.client.serverCapabilities?.textDocumentSync;
+    return sync != null && (typeof sync === 'number' ? sync : sync.change ?? 0) !== 0;
+  }
+
+  disconnected() {
+    for (const file of this.files) clearTimeout(file.closing);
   }
 
   syncFiles() {
     const updates = [];
     for (const file of this.files) {
-      const view = file.getView()!;
+      const view = file.getView();
+      if (!view) continue;
       const text = view.state.facet(bufferText)[0]();
       const prevDoc = file.doc;
       const previous = prevDoc.toString();
@@ -210,7 +237,7 @@ class Session {
         // off drops the reports here.
         'textDocument/publishDiagnostics': (client, params) => {
           if (info.diagnostics === false) return true;
-          return (client.workspace as EditorWorkspace).publishDiagnostics(params.uri,
+          return (client.workspace as EditorWorkspace).publishDiagnostics(params.uri, params.version,
             () => diagnostics.notificationHandlers!['textDocument/publishDiagnostics'](client, params));
         },
         'window/showMessage': (_client, params) => {
@@ -290,10 +317,22 @@ class Session {
     return Boolean((this.client.serverCapabilities as Record<string, unknown> | null)?.[features[feature].capability]);
   }
 
-  request<T>(feature: keyof typeof features, params: unknown) {
-    if (this.closed) return Promise.resolve(undefined);
+  request<T>(feature: keyof typeof features, params: unknown, signal: AbortSignal) {
+    if (this.closed || signal.aborted) return Promise.resolve(undefined);
     this.client.sync();
-    return this.client.request(features[feature].method, params) as Promise<T>;
+    const answer = this.client.request(features[feature].method, params) as Promise<T>;
+    return new Promise<T | undefined>((resolve, reject) => {
+      const cancel = () => {
+        // The client creates the request in a microtask, so the cancellation follows it there.
+        queueMicrotask(() => this.client.cancelRequest(params));
+        resolve(undefined);
+      };
+      signal.addEventListener('abort', cancel, { once: true });
+      answer.then(
+        (value) => { signal.removeEventListener('abort', cancel); resolve(value); },
+        (problem: Error) => { signal.removeEventListener('abort', cancel); reject(problem); },
+      );
+    });
   }
 }
 
@@ -345,10 +384,11 @@ function outline(items: ServerSymbol[]): FileSymbol[] {
 }
 
 // Some servers answer before indexing the newly opened document.
-const reask = async <T>(ask: () => Promise<T>, done: (answer: T) => boolean, rounds: number) => {
+const reask = async <T>(ask: () => Promise<T>, done: (answer: T) => boolean, rounds: number, signal: AbortSignal) => {
   let answer = await ask();
-  for (let round = 0; round < rounds && !done(answer); round++) {
+  for (let round = 0; round < rounds && !done(answer) && !signal.aborted; round++) {
     await new Promise((resolve) => setTimeout(resolve, 200));
+    if (signal.aborted) break;
     answer = await ask();
   }
   return answer;
@@ -473,43 +513,55 @@ export class LanguageServices {
   }
 
   // Symbol and location requests may arrive while the editor's open is still pending.
-  private async query<T>(options: OpenOptions, feature: keyof typeof features, ask: (found: Session) => Promise<T[]>): Promise<T[]> {
+  private async query<T>(options: OpenOptions, feature: keyof typeof features,
+    ask: (found: Session, signal: AbortSignal) => Promise<T[]>, signal?: AbortSignal): Promise<T[]> {
     const key = fileKey(options);
     if (!this.session(options) && this.opening.has(key)) await new Promise<void>((resolve) => {
-      const stop = this.subscribe(() => {
-        if (!this.session(options) && this.opening.has(key)) return;
+      let stop = () => {};
+      const finish = () => {
         stop();
+        signal?.removeEventListener('abort', finish);
         resolve();
+      };
+      stop = this.subscribe(() => {
+        if (!this.session(options) && this.opening.has(key)) return;
+        finish();
       });
+      signal?.addEventListener('abort', finish, { once: true });
+      if (signal?.aborted) finish();
     });
     const found = this.session(options);
-    if (!found) return [];
-    let stop!: () => void;
-    const closed = new Promise<T[]>(resolve => {
-      stop = this.subscribe(() => { if (found.closed) resolve([]); });
-    });
+    if (!found || found.closed || signal?.aborted) return [];
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    signal?.addEventListener('abort', cancel, { once: true });
+    const stop = this.subscribe(() => { if (found.closed) controller.abort(); });
+    const aborted = new Promise<T[]>(resolve => controller.signal.addEventListener('abort', () => resolve([]), { once: true }));
     try {
-      const answer = found.client.initializing.then(() => found.supports(feature) ? ask(found) : [], () => []);
-      return await Promise.race([answer, closed]);
-    } finally { stop(); }
+      const answer = found.client.initializing.then(() => controller.signal.aborted ? [] : found.supports(feature) ? ask(found, controller.signal) : [], () => []);
+      return await Promise.race([answer, aborted]);
+    } finally {
+      stop();
+      signal?.removeEventListener('abort', cancel);
+    }
   }
 
   symbols(options: OpenOptions): Promise<FileSymbol[]> {
-    return this.query(options, 'documentSymbol', async found => {
-      const ask = () => found.request<ServerSymbol[] | null>('documentSymbol', { textDocument: { uri: uriOf(options.path) } }).catch(() => undefined);
+    return this.query(options, 'documentSymbol', async (found, signal) => {
+      const ask = () => found.request<ServerSymbol[] | null>('documentSymbol', { textDocument: { uri: uriOf(options.path) } }, signal).catch(() => undefined);
       // Indexing may still be in progress when the first symbol list is empty.
-      const answer = await reask(ask, (symbols) => found.closed || (Array.isArray(symbols) && symbols.length > 0), 10);
+      const answer = await reask(ask, (symbols) => found.closed || (Array.isArray(symbols) && symbols.length > 0), 10, signal);
       return Array.isArray(answer) ? outline(answer) : [];
     });
   }
 
-  locations(options: OpenOptions, position: LspPosition, feature: LocationFeature): Promise<Target[]> {
-    return this.query(options, feature, found => {
+  locations(options: OpenOptions, position: LspPosition, feature: LocationFeature, signal?: AbortSignal): Promise<Target[]> {
+    return this.query(options, feature, (found, requestSignal) => {
       const extra = feature === 'references' ? { context: { includeDeclaration: true } } : {};
       const ask = async () => {
         const result = await found.request<unknown>(feature, {
           textDocument: { uri: uriOf(options.path) }, position, ...extra,
-        }).catch(() => undefined);
+        }, requestSignal).catch(() => undefined);
         const places = Array.isArray(result) ? result : result ? [result] : [];
         return (places as ({ uri: string; range: Range } | { targetUri: string; targetSelectionRange: Range })[]).map((item) => {
           const [uri, range] = 'targetUri' in item ? [item.targetUri, item.targetSelectionRange] : [item.uri, item.range];
@@ -517,8 +569,8 @@ export class LanguageServices {
         });
       };
       // An indexing server may initially resolve an import to its declaration in the current file.
-      return reask(ask, (targets) => found.closed || feature === 'references' || targets.some(target => target.path !== options.path), 3);
-    });
+      return reask(ask, (targets) => found.closed || feature === 'references' || targets.some(target => target.path !== options.path), 3, requestSignal);
+    }, signal);
   }
 
   private describe(recorded: Session): ServiceStatus {

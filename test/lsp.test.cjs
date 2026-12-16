@@ -1,8 +1,8 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdirSync, writeFileSync } = require('node:fs');
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { basename, join } = require('node:path');
-const { backButton, clickFile, closeWorkspace, codeShowing, codeSurface, cursorAt, diagnostics, dismiss, dismissSearch, editorFocused, hoverTips, landedOn, lineBoxes, lists, lspDetail, lspDot, machine, notification, noServerReason, placeFileName, placeList, placeRows, placeText, queryApplied, search, searchInput, searchMarks, searchPanel, searchRowEntries, searchRowNamed, showFile, shownPanel, showWritten, storedHistory, submitSearch, typeInto, workspaceTabs } = require('./editor-ui.cjs');
+const { backButton, clickFile, closeWorkspace, codeShowing, codeSurface, cursorAt, diagnostics, dismiss, dismissSearch, editorFocused, hoverTips, landedOn, lineBoxes, lineShown, lists, lspDetail, lspDot, machine, notification, noServerReason, placeFileName, placeList, placeRows, placeText, queryApplied, search, searchInput, searchMarks, searchPanel, searchRowEntries, searchRowNamed, showFile, shownPanel, showWritten, storedHistory, submitSearch, typeInto, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
 const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
 const { areaNameAt, flatBody, flatNames, flatServer, languageServers, openRust, openTs, serverFor, treeBody, treeNames, treeServer, messageServer, serverSaid } = require('./lsp-fixtures.cjs');
 
@@ -20,6 +20,11 @@ const subjectLine = `const shape: ${shapeToken} = new ${squareToken}();`;
 const firstLine = `const first = ${answerToken};`;
 const referencesTitle = '引用';
 const implementationsTitle = '实现';
+const jumpServer = (mode) => serverFor('typescript', ['node', join(__dirname, 'lsp-jump-server.cjs'), mode]);
+// What the jump stub logged so far, which is nothing until the server has been told about a file.
+const logged = (home) => existsSync(join(home, 'lsp-events')) ? readFileSync(join(home, 'lsp-events'), 'utf8') : '';
+// A view is built a moment after the window says its server is open, so the server hears of its file a moment later.
+const openedOn = (home, name) => until(async () => logged(home).includes(`didOpen ${name}`));
 
 const definitionKeys = ['g', 'd'];
 const implementationKeys = ['g', 'i'];
@@ -258,6 +263,9 @@ const untilPlace = async (page, title, lineText, token, ...keys) => {
   return list;
 };
 
+// The ids the stub logged for one kind of line, in the order it logged them.
+const loggedIds = (events, kind) => [...events.matchAll(new RegExp(`^${kind} (\\d+)$`, 'gm'))].map(([, id]) => id);
+
 test('the jump keys ask the server, walk back through where they were made, and open the picker', { timeout: 120000 }, () => withWindow('wangcai-editor-jump-keys', lists, async ({ home, page, errors }) => {
   const { main, shapes } = await openShapes(home, page);
   await pressOn(page, subjectLine, squareToken, ...implementationKeys);
@@ -287,6 +295,111 @@ test('the jump keys ask the server, walk back through where they were made, and 
   assert.deepEqual(errors, []);
 }));
 
+test('going back to a file reuses the document the server already has open', { timeout: 120000 }, () => withWindow('wangcai-editor-jump-document', jumpServer('answer'), async ({ home, page, errors }) => {
+  const target = join(home, 'target.ts');
+  writeFileSync(target, `export const ${answerToken} = 42;\n`);
+  const main = await openTs(home, page, 'import { answer } from "./target";\nconst use = answer;\n', 'const use = answer;');
+  await openedOn(home, 'main.ts');
+  for (let round = 0; round < 2; round++) {
+    await pressOn(page, 'const use = answer;', answerToken, ...definitionKeys);
+    await landedOn(page, target, `export const ${answerToken} = 42;`);
+    if (round === 0) {
+      await page.keyboard.press(jumpBackKey);
+      await landedOn(page, main, 'const use = answer;');
+    }
+  }
+  const events = () => logged(home).trim().split('\n');
+  const documents = () => events().filter((event) => event.startsWith('didOpen') || event.startsWith('didClose'));
+  // The document stays open across the round trip, while each jump still asks the server.
+  assert.deepEqual(documents(), ['didOpen main.ts', 'didOpen target.ts']);
+  assert.equal(events().filter((event) => event.startsWith('request')).length, 2);
+  // Once the file has been left for the whole retention window, the server is told to close it.
+  await until(async () => documents().includes('didClose main.ts'));
+  assert.deepEqual(documents(), ['didOpen main.ts', 'didOpen target.ts', 'didClose main.ts']);
+  assert.deepEqual(errors, []);
+}));
+
+test('moving the cursor cancels a jump the server has not answered yet', { timeout: 120000 }, () => withWindow('wangcai-editor-jump-cancel', jumpServer('cancel'), async ({ home, page, errors }) => {
+  const main = await openTs(home, page, 'const use = answer;\nconst other = 1;\n', 'const use = answer;');
+  await pressOn(page, 'const use = answer;', answerToken, ...definitionKeys);
+  const events = () => logged(home);
+  await until(async () => events().includes('request'));
+  await page.keyboard.press('j');
+  await until(async () => events().includes('cancel'));
+  assert.deepEqual(loggedIds(events(), 'cancel'), loggedIds(events(), 'request'));
+  assert.equal(await shownPanel(page).locator('input').first().inputValue(), main);
+  assert.deepEqual(errors, []);
+}));
+
+test('leaving the file cancels a jump the server has not answered yet', { timeout: 120000 }, () => withWindow('wangcai-editor-jump-leave', jumpServer('cancel'), async ({ home, page, errors }) => {
+  const target = join(home, 'target.ts');
+  writeFileSync(target, `export const ${answerToken} = 42;\n`);
+  await openTs(home, page, 'const use = answer;\nconst other = 1;\n', 'const use = answer;');
+  await pressOn(page, 'const use = answer;', answerToken, ...definitionKeys);
+  const events = () => logged(home);
+  await until(async () => events().includes('request'));
+  await clickFile(page, { type: 'file', machine, path: target });
+  await until(async () => events().includes('cancel'));
+  assert.deepEqual(loggedIds(events(), 'cancel'), loggedIds(events(), 'request'));
+  assert.deepEqual(errors, []);
+}));
+
+test('a report that arrives while the file is kept open with no view is shown once the file is back', { timeout: 120000 }, () => withWindow('wangcai-editor-jump-report', jumpServer('late'), async ({ home, page, errors }) => {
+  const target = join(home, 'target.ts');
+  writeFileSync(target, `export const ${answerToken} = 42;\n`);
+  const main = await openTs(home, page, 'const use = answer;\n', 'const use = answer;');
+  await openedOn(home, 'main.ts');
+  await clickFile(page, { type: 'file', machine, path: target });
+  await landedOn(page, target, `export const ${answerToken} = 42;`);
+  // The server reports on the file it still holds once another file is opened, which the client does only after the
+  // view of it is gone.
+  await until(async () => logged(home).includes('publish main.ts'));
+  await clickFile(page, { type: 'file', machine, path: main });
+  await waitForPath(shownPanel(page), main);
+  const mark = diagnostics(shownPanel(page)).first();
+  await mark.waitFor();
+  assert.equal(await mark.textContent(), 'con');
+  assert.deepEqual(errors, []);
+}));
+
+test('a server that takes no changes reads a file again when it is back', { timeout: 120000 }, () => withWindow('wangcai-editor-jump-once', jumpServer('once'), async ({ home, page, errors }) => {
+  const target = join(home, 'target.ts');
+  writeFileSync(target, `export const ${answerToken} = 42;\n`);
+  const main = await openTs(home, page, 'const use = answer;\n', 'const use = answer;');
+  await openedOn(home, 'main.ts');
+  await clickFile(page, { type: 'file', machine, path: target });
+  await landedOn(page, target, `export const ${answerToken} = 42;`);
+  await clickFile(page, { type: 'file', machine, path: main });
+  await waitForPath(shownPanel(page), main);
+  const events = () => logged(home).trim().split('\n');
+  await until(async () => events().filter((event) => event === 'didOpen main.ts').length === 2);
+  // Nothing is kept for it: each file is closed when it is left and opened again when it is back.
+  assert.deepEqual(events().filter((event) => event.startsWith('didOpen') || event.startsWith('didClose')), ['didOpen main.ts', 'didClose main.ts', 'didOpen target.ts', 'didClose target.ts', 'didOpen main.ts']);
+  assert.deepEqual(errors, []);
+}));
+
+test('an edit the server was not told about closes the kept document and opens it again with what the file now says', { timeout: 120000 }, () => withWindow('wangcai-editor-jump-edit', jumpServer('answer'), async ({ home, page, errors }) => {
+  const target = join(home, 'target.ts');
+  writeFileSync(target, `export const ${answerToken} = 42;\n`);
+  const main = await openTs(home, page, 'const use = answer;\n', 'const use = answer;');
+  await openedOn(home, 'main.ts');
+  // The editor's debounced sync is frozen, so the edit is still unsent when the file is left.
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  await until(() => editorFocused(page));
+  await page.keyboard.press('i');
+  await page.keyboard.type('const typed = 1;');
+  await clickFile(page, { type: 'file', machine, path: target });
+  await landedOn(page, target, `export const ${answerToken} = 42;`);
+  await clickFile(page, { type: 'file', machine, path: main });
+  await waitForPath(shownPanel(page), main);
+  await lineShown(page, 'const typed = 1;');
+  const events = () => logged(home).trim().split('\n');
+  await until(async () => events().at(-1)?.includes('const typed = 1;'));
+  assert.deepEqual(events().filter((event) => event.startsWith('didOpen') || event.startsWith('didClose')), ['didOpen main.ts', 'didOpen target.ts', 'didClose main.ts', 'didOpen main.ts']);
+  assert.deepEqual(errors, []);
+}));
+
 test('Back from a definition restores the viewport of the visit that requested it', { timeout: 120000 }, () => withWindow('wangcai-editor-definition-back', lists, async ({ home, page, errors }) => {
   const shapes = join(home, `${shapesName}.ts`);
   writeFileSync(shapes, answerLine);
@@ -307,8 +420,8 @@ test('Back from a definition restores the viewport of the visit that requested i
   process.kill(Number(server), 'SIGSTOP');
   try {
     await pressOn(page, firstLine, answerToken, ...definitionKeys);
-    await page.keyboard.press('k');
-    await until(async () => (await page.evaluate(() => window.wangcai.call('request', 'editor', 'cursor')))?.line === line - 1);
+    // The viewport moves on while the answer is still on its way, so where the visit asked from is not where it ended up.
+    await scroller.evaluate(el => { el.scrollTop += 200; });
   } finally { process.kill(Number(server), 'SIGCONT'); }
   await landedOn(page, shapes, answerLine);
   await page.keyboard.press(jumpBackKey);

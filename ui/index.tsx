@@ -148,6 +148,7 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
   const divider = useRef<HTMLDivElement>(null);
   const dragged = useRef({ at: 0, width: 0 });
   const control = useRef<EditorView>(undefined);
+  const pendingJump = useRef<{ question: string; controller: AbortController }>(undefined);
   const [menu, setMenu] = useState<{ x: number; y: number; entries: LocationAction[]; at: LspPosition }>();
   const [places, setPlaces] = useState<{ title: string; targets: Target[]; departure: HistoryEntry }>();
   const placePaths = useMemo(() => {
@@ -187,14 +188,25 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
   const goAt = async ({ feature, title }: LocationAction, at: LspPosition) => {
     const view = control.current;
     if (!view || !options || !services) return;
+    const question = `${feature}\0${options.path}\0${at.line}:${at.character}`;
+    // Repeating the same jump while it is pending leaves the first question to finish.
+    if (pendingJump.current?.question === question) return;
+    pendingJump.current?.controller.abort();
+    const request = { question, controller: new AbortController() };
+    pendingJump.current = request;
     const departure = { ...shown.current, line: at.line + 1, column: at.character + 1, top: view.scrollDOM.scrollTop };
-    const found = await services.locations(options, at, feature);
-    if (control.current !== view) return;
-    if (feature === 'references' || found.length > 1) {
-      setPlaces(found.length ? { title, targets: found, departure } : undefined);
-      return;
+    try {
+      const found = await services.locations(options, at, feature, request.controller.signal);
+      if (request.controller.signal.aborted || control.current !== view) return;
+      if (feature === 'references' || found.length > 1) {
+        setPlaces(found.length ? { title, targets: found, departure } : undefined);
+        return;
+      }
+      if (found[0]) jumpFrom(departure, found[0]);
+    } finally {
+      // A question that failed still leaves the next press of the same jump free to ask again.
+      if (pendingJump.current === request) pendingJump.current = undefined;
     }
-    if (found[0]) jumpFrom(departure, found[0]);
   };
   useEffect(() => {
     const colours = new Compartment();
@@ -211,7 +223,13 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
           wrapping.of(wrap ? EditorView.lineWrapping : []),
           previewComp.of(previewExtension),
           EditorView.updateListener.of((update) => {
-            if (update.selectionSet || update.docChanged) Object.assign(shown.current, cursorPosition(update.state));
+            if (update.selectionSet || update.docChanged) {
+              if (update.docChanged || update.startState.selection.main.head !== update.state.selection.main.head) {
+                pendingJump.current?.controller.abort();
+                pendingJump.current = undefined;
+              }
+              Object.assign(shown.current, cursorPosition(update.state));
+            }
             for (const tr of update.transactions) if (tr.docChanged && !tr.annotation(bufferUpdate)) opened.edit(tr);
           }),
         ],
@@ -234,6 +252,8 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
       view.dispatch({ effects: colours.reconfigure(editorTheme(context.host.config, file.path, next)) });
     });
     return () => {
+      pendingJump.current?.controller.abort();
+      pendingJump.current = undefined;
       pageKeys.delete(view); offTheme();
       view.scrollDOM.removeEventListener('scroll', scrolled);
       view.destroy();

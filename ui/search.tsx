@@ -81,7 +81,7 @@ export function Search({ context, services, visited, workspace, workspaceLoading
   }, [context, fileRequest]);
   useEffect(() => {
     if (mode !== 'symbols' || !visited) return;
-    // A cross-file preview closes the visited document on its server. Restore it before asking for its symbols.
+    // A cross-file preview drops the visited file from the ones a server is kept for. Show it again before asking for its symbols.
     if (!visitedReady) { peek(visited); setSymbols(undefined); return; }
     const options = services && serviceFor(visited);
     setSymbolsFailed(false);
