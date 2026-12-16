@@ -34,6 +34,12 @@ export function editorTheme({ font, fontSizes }: Settings, path: string, theme =
     // These selectors must outrank the Vim and CodeMirror base themes.
     '&.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: theme.selection },
     '&.cm-editor.cm-focused .cm-fat-cursor': { backgroundColor: theme.cursor },
+    // Unfocused, Vim draws the cursor as an outline around a transparent letter, and that pair hides the character it
+    // rests on. A dim block keeps the character whole and still says where the cursor is.
+    '&.cm-editor:not(.cm-focused) .cm-fat-cursor': {
+      backgroundColor: `color-mix(in srgb, ${theme.cursor} 40%, transparent)`,
+      outline: 'none',
+    },
     // The numbers are read at the size of the code, which is what the line beside a code line is set in.
     '.cm-gutters': { backgroundColor: theme.background, color: theme.muted, border: 'none', fontSize: `${codeSize ?? size}px` },
     // The base theme sizes the numbers by a hidden element holding the file's largest round line number, which makes a
