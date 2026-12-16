@@ -1001,6 +1001,14 @@ const numberBaselines = ViewPlugin.fromClass(class {
   }
 });
 
+const linkLine = (href: string) => {
+  const at = href.indexOf('#');
+  if (at < 0) return undefined;
+  const match = /^L(\d+)(?:-L?\d+)?$/.exec(href.slice(at + 1));
+  const line = match ? Number(match[1]) : 0;
+  return line > 0 ? line : undefined;
+};
+
 export function markdownPreview(context: UiContext, file: FileClick, navigate: (file: FileClick) => void, known?: (path: string) => boolean) {
   const images = new Map<string, Promise<string>>();
   const base = directoryOf(file);
@@ -1073,6 +1081,7 @@ export function markdownPreview(context: UiContext, file: FileClick, navigate: (
         void context.host.open(href).catch((problem: Error) => { if (current()) context.notify.error(problem.message); });
         return;
       }
+      const line = linkLine(href);
       let path = href.split(/[?#]/)[0];
       try { path = decodeURIComponent(path); } catch {}
       void context.ui.request<FileClick & { missing?: boolean }>('resolve', { machine: file.machine, base, path })
@@ -1080,7 +1089,7 @@ export function markdownPreview(context: UiContext, file: FileClick, navigate: (
           if (!current()) return;
           // A path this tab has never shown is checked; one it has shown before opens even when it is gone now.
           if (target.missing && !known?.(target.path)) { context.notify.error(`路径不存在: ${target.path}`); return; }
-          navigate(target);
+          navigate(target.type === 'file' && line !== undefined ? { ...target, line } : target);
         })
         .catch((problem: Error) => { if (current()) context.notify.error(problem.message); });
     };

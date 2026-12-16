@@ -67,6 +67,22 @@ test('rendered Markdown links open files and web addresses from prose and table 
   assert.deepEqual(errors, []);
 }));
 
+test('rendered Markdown links with line fragments open the target at that line', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-link-line', lists, async ({ home, page, errors }) => {
+  const markdown = join(home, 'notes.md');
+  const target = join(home, 'code.txt');
+  writeFileSync(target, 'first line\nsecond line\nthird line\n');
+  const source = '# Notes\n\n[one](./code.txt#L3)\n\n[range](./code.txt#L2-L3)\n\ntail\n';
+  await showWritten(page, markdown, source, 'tail');
+  const panel = shownPanel(page);
+  await md(page, 'cm-md-link').filter({ hasText: 'one' }).click();
+  await landedOn(page, target, 'third line');
+  await backButton(page).click();
+  await waitForPath(panel, markdown);
+  await md(page, 'cm-md-link').filter({ hasText: 'range' }).click();
+  await landedOn(page, target, 'second line');
+  assert.deepEqual(errors, []);
+}));
+
 test('rendered links respect empty targets, reference labels, and body definitions', () => withWindow('wangcai-editor-link-definitions', lists, async ({ home, page }) => {
   const markdown = join(home, 'notes.md');
   const source = [
