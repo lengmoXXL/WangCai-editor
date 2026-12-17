@@ -114,14 +114,14 @@ export function Navigation({ context, file, navigate, back, forward, openSearch,
   lsp?: ReactNode; menu?: ReactNode; refreshTitle?: string; address?: string;
 }) {
   const previewButton = useRef<HTMLButtonElement>(null);
-  const openPreview = () => { void context.global.publish('preview:open', file); };
+  const openPreview = () => { void context.window.publish('preview:open', file); };
   useEffect(() => {
     // The window broadcasts leader keys to every tab. Only the visible header handles them.
-    const offPreview = context.global.subscribe('editor:preview', () => {
+    const offPreview = context.window.subscribe('editor:preview', () => {
       if (previewButton.current?.checkVisibility()) openPreview();
     });
-    const offReveal = context.global.subscribe('editor:reveal', () => {
-      if (previewButton.current?.checkVisibility()) void context.global.publish('files:reveal', file);
+    const offReveal = context.window.subscribe('editor:reveal', () => {
+      if (previewButton.current?.checkVisibility()) void context.window.publish('files:reveal', file);
     });
     return () => { offPreview(); offReveal(); };
   }, [context, file]);

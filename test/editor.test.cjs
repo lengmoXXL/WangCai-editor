@@ -5,6 +5,7 @@ const { join } = require('node:path');
 const { activeLineBox, backButton, clickFile, closeWorkspace, codeContent, codeShowing, collectErrors, createWorkspace, cursorAt, drawnLines, editorFocused, editorPlugin, editorTab, filesColumn, filesPlugin, forwardButton, goToPath, landedOn, lineBoxes, lineShown, lists, machine, notification, openDirectoryButton, openEditorWorkspace, openWorkspaces, refreshButton, selectionClass, selectionMarks, showAfter, showFile, shownPanel, shows, showWritten, storedHistory, typePath, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
 const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
 
+const windowTopic = (topic) => `\u001fwindow:${topic}`;
 const firstLine = 'const first = 1;';
 const visitTo = (path) => ({ type: 'file', machine, path });
 const openVisit = async (page, visit, line) => {
@@ -105,10 +106,10 @@ test('the leader keys hand the file on show to the preview, and its directory to
   writeFileSync(join(directory, 'aaa.md'), '');
   await showWritten(page, file, '');
   // What the preview is handed is taken off the bus: the press is what is under test, not that view.
-  await page.evaluate(() => {
+  await page.evaluate((topic) => {
     window.previews = [];
-    window.wangcai.subscribe('preview:open', (data) => window.previews.push(data.path));
-  });
+    window.wangcai.subscribe(topic, (data) => window.previews.push(data.path));
+  }, windowTopic('preview:open'));
   for (const key of [leader, 'g', 'p']) await page.keyboard.press(key);
   await until(async () => (await page.evaluate(() => window.previews.length)) === 1);
   assert.deepEqual(await page.evaluate(() => window.previews), [file]);
@@ -116,10 +117,10 @@ test('the leader keys hand the file on show to the preview, and its directory to
   for (const key of [leader, 'g', 'f']) await page.keyboard.press(key);
   const column = filesColumn(page, directory);
   await column.getByText('shown.ts', { exact: true }).waitFor();
-  await page.evaluate(() => {
+  await page.evaluate((topic) => {
     window.fileClicks = [];
-    window.wangcai.subscribe('onclick', (entry) => window.fileClicks.push(entry.path));
-  });
+    window.wangcai.subscribe(topic, (entry) => window.fileClicks.push(entry.path));
+  }, windowTopic('onclick'));
   await page.keyboard.press('Enter');
   await until(async () => (await page.evaluate(() => window.fileClicks)).includes(file));
   // They are this page's keys, so a press made with the keyboard nowhere in it answers nothing.
@@ -139,10 +140,10 @@ test('a picture and a file too large to read are handed to the preview once the 
   const binary = join(home, 'blob.bin');
   writeFileSync(binary, Buffer.from([0, 1, 2, 3]));
   // What the preview is handed is taken off the bus: the click is what is under test, not that view.
-  await page.evaluate(() => {
+  await page.evaluate((topic) => {
     window.previews = [];
-    window.wangcai.subscribe('preview:open', (data) => window.previews.push(data.path));
-  });
+    window.wangcai.subscribe(topic, (data) => window.previews.push(data.path));
+  }, windowTopic('preview:open'));
   await openEditorWorkspace(page);
   const panel = shownPanel(page);
   await clickFile(page, { type: 'file', machine, path: picture });

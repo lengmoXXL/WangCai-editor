@@ -51,7 +51,7 @@ const localMachineState = (page) => page.evaluate(async ({ plugin, id }) => {
 const storedHistory = (page) => page.evaluate((plugin) => window.wangcai.call('request', plugin, 'history'), editorPlugin);
 
 // The editor receives file clicks once its subscription has mounted.
-const clickFile = (page, file) => page.evaluate((click) => window.wangcai.call('publish', 'onclick', click), file);
+const clickFile = (page, file) => page.evaluate((click) => window.wangcai.call('publish', 'onclick', click, 'window'), file);
 
 const pathBox = (scope) => scope.getByRole('textbox', { name: '路径', exact: true });
 

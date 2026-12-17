@@ -249,10 +249,10 @@ test('a renamed worktree base is watched and opened at its old path', { timeout:
   assert.equal(await page.locator(`${sideB} .cm-content`).evaluate(el => getComputedStyle(el).fontSize), '14px');
   writeFileSync(old, 'updated base\n');
   await lineShown(page, sideA, 'updated base');
-  await page.evaluate(() => {
+  await page.evaluate((topic) => {
     window.previews = [];
-    window.wangcai.subscribe('preview:open', file => window.previews.push(file.path));
-  });
+    window.wangcai.subscribe(topic, file => window.previews.push(file.path));
+  }, `\u001fwindow:preview:open`);
   await page.getByRole('button', { name: '预览', exact: true }).click();
   for (const key of ['Control+Space', 'g', 'p']) await page.keyboard.press(key);
   await until(async () => (await page.evaluate(() => window.previews.length)) === 2);

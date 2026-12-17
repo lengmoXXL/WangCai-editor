@@ -293,7 +293,7 @@ export function DiffView({ context, file, uri, navigate, back, forward, known }:
 
   const worktreePath = headPath ?? basePath ?? uri.path;
   const openFile = uri.head === ':empty' && !basePath ? undefined : ({ line, column }: Pick<FileClick, 'line' | 'column'>) => {
-    void context.global.publish('onclick', { type: 'file', machine: file.machine, path: worktreePath, line, column } satisfies FileClick);
+    void context.window.publish('onclick', { type: 'file', machine: file.machine, path: worktreePath, line, column } satisfies FileClick);
   };
 
   return <section className="editor editor-diff" aria-label="Git 差异">

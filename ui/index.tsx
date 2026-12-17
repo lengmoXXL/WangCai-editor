@@ -455,7 +455,7 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
   // The editor shows the path and leaves the drawing to the preview, which is asked once per visit.
   const handed = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (buffer?.forPreview && handed.current !== key) { handed.current = key; void context.global.publish('preview:open', file); }
+    if (buffer?.forPreview && handed.current !== key) { handed.current = key; void context.window.publish('preview:open', file); }
   }, [buffer?.forPreview, key]);
   return <section className="editor" aria-label="编辑器">
     <Navigation context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} dirty={buffer?.dirty ?? false} dirtyFailed={buffer?.writeFailed ?? false}
@@ -555,7 +555,7 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
     };
     const navigate: Navigate = (file, departure) => {
       if (file.type === 'directory') {
-        void context.global.publish('onclick', file);
+        void context.window.publish('onclick', file);
         return;
       }
       if (departure) push(departure);
@@ -681,13 +681,13 @@ export async function mount(_container: HTMLElement, context: UiContext) {
   });
   void context.global.publish('workspace:query', null);
   // External file clicks reuse the workspace tab when it is already mounted.
-  const off = context.global.subscribe<FileClick>('onclick', (file) => {
+  const off = context.window.subscribe<FileClick>('onclick', (file) => {
     if (file.type !== 'file') return;
     const history = histories.get(activeWorkspaceId ?? '');
     const page = history && pages.get(history);
     if (page) page.navigate(file);
     else openTab(context, activeWorkspaceId, file);
-    void context.global.publish('core:show-view', { plugin: identity.id });
+    void context.window.publish('core:show-view', { plugin: identity.id });
   });
   return () => {
     offActive(); offTheme(); offModes();
