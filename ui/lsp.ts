@@ -556,20 +556,16 @@ export class LanguageServices {
   }
 
   locations(options: OpenOptions, position: LspPosition, feature: LocationFeature, signal?: AbortSignal): Promise<Target[]> {
-    return this.query(options, feature, (found, requestSignal) => {
+    return this.query(options, feature, async (found, requestSignal) => {
       const extra = feature === 'references' ? { context: { includeDeclaration: true } } : {};
-      const ask = async () => {
-        const result = await found.request<unknown>(feature, {
-          textDocument: { uri: uriOf(options.path) }, position, ...extra,
-        }, requestSignal).catch(() => undefined);
-        const places = Array.isArray(result) ? result : result ? [result] : [];
-        return (places as ({ uri: string; range: Range } | { targetUri: string; targetSelectionRange: Range })[]).map((item) => {
-          const [uri, range] = 'targetUri' in item ? [item.targetUri, item.targetSelectionRange] : [item.uri, item.range];
-          return { path: pathOf(uri), line: range.start.line + 1, column: range.start.character + 1 };
-        });
-      };
-      // An indexing server may initially resolve an import to its declaration in the current file.
-      return reask(ask, (targets) => found.closed || feature === 'references' || targets.some(target => target.path !== options.path), 3, requestSignal);
+      const result = await found.request<unknown>(feature, {
+        textDocument: { uri: uriOf(options.path) }, position, ...extra,
+      }, requestSignal).catch(() => undefined);
+      const places = Array.isArray(result) ? result : result ? [result] : [];
+      return (places as ({ uri: string; range: Range } | { targetUri: string; targetSelectionRange: Range })[]).map((item) => {
+        const [uri, range] = 'targetUri' in item ? [item.targetUri, item.targetSelectionRange] : [item.uri, item.range];
+        return { path: pathOf(uri), line: range.start.line + 1, column: range.start.character + 1 };
+      });
     }, signal);
   }
 

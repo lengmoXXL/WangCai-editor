@@ -72,12 +72,43 @@ for (const phase of ['initialization', 'request', 'retry delay']) test(`pending 
     await new Promise(setImmediate);
     const expected = phase === 'initialization' ? ['initialize'] : ['initialize', 'textDocument/definition', 'textDocument/documentSymbol'];
     assert.deepEqual(requests.toSorted(), expected);
-    assert.deepEqual(answers, []);
+    assert.deepEqual(answers, phase === 'retry delay' ? [[]] : []);
     handlers.get('lsp-exit')({ ...info, code: 1 });
     await Promise.all(queries);
     assert.deepEqual(answers, [[], []]);
     await advanceClock(t, 200);
     assert.deepEqual(requests.toSorted(), expected);
+  } finally { services.dispose(); }
+});
+
+test('a definition in the same file is answered from the first response', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const handlers = new Map(), requests = [];
+  const file = { machine: { id: 'local' }, path: '/work/file.c', language: 'c' };
+  const info = { session: 'project', generation: 1, root: '/work', server: 'clice' };
+  const target = { uri: 'file:///work/file.c', range: { start: { line: 4, character: 2 }, end: { line: 4, character: 9 } } };
+  const services = new LanguageServices({ ...reporting(), ui: {
+    subscribe(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); },
+    async request(name, data) {
+      if (name === 'lsp-open') return info;
+      if (name !== 'lsp-write') return;
+      const message = JSON.parse(Buffer.from(data.data, 'base64').toString().split('\r\n\r\n')[1]);
+      if (message.id === undefined) return;
+      const result = message.method === 'initialize' ? { capabilities: { definitionProvider: true } }
+        : message.method === 'textDocument/definition' ? [target] : null;
+      if (message.method === 'textDocument/definition') requests.push(message.method);
+      const body = JSON.stringify({ jsonrpc: '2.0', id: message.id, result });
+      queueMicrotask(() => handlers.get('lsp-data')({ ...info, data: Buffer.from(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`).toString('base64') }));
+    },
+  } }, () => [file]);
+  try {
+    await services.open(file);
+    let answer;
+    const query = services.locations(file, { line: 0, character: 0 }, 'definition').then(found => { answer = found; });
+    for (let tick = 0; tick < 3; tick++) await new Promise(setImmediate);
+    assert.deepEqual(answer, [{ path: '/work/file.c', line: 5, column: 3 }]);
+    assert.deepEqual(requests, ['textDocument/definition']);
+    await query;
   } finally { services.dispose(); }
 });
 
