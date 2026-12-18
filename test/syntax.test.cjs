@@ -6,7 +6,7 @@ const { createServer } = require('node:http');
 const { dirname, join } = require('node:path');
 const { once } = require('node:events');
 const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
-const { clickFile, editorTab, lineBoxes, lists, machine, notification, openEditorWorkspace, shownPanel, showWritten } = require('./editor-ui.cjs');
+const { clickFile, collectErrors, editorTab, lineBoxes, lists, machine, notification, openEditorWorkspace, shownPanel, showWritten } = require('./editor-ui.cjs');
 const previousLanguageTable = require('./fixtures/tree-sitter-defaults-before-expansion.json');
 
 test('a configured grammar loads automatically and stays available across launches', { timeout: 120000 }, () => withHome('wangcai-editor-syntax', lists, async ({ home, open }) => {
@@ -131,6 +131,53 @@ test('embedded HTML code is coloured and Vim keeps indentation on new lines', { 
     await page.keyboard.press('Escape');
     assert.equal(await lines.nth(at).textContent(), expected);
   }
+  assert.deepEqual(errors, []);
+}));
+
+test('switching back to a file reuses its highlighted tree without repainting', { timeout: 120000 }, () => withHome('wangcai-editor-syntax-cache', lists, async ({ home, open }) => {
+  const first = join(home, 'cached-a.ts');
+  const second = join(home, 'cached-b.ts');
+  writeFileSync(first, 'const alpha = "A";\n'.repeat(400));
+  writeFileSync(second, 'let beta = 2;\n'.repeat(400));
+  const { desktop } = await open();
+  // The first window is the startup page, which closes once the Core window opens.
+  await until(() => desktop.windows().some(window => !window.isClosed() && window.url().startsWith('wangcai-core://')));
+  const page = desktop.windows().find(window => !window.isClosed() && window.url().startsWith('wangcai-core://'));
+  const errors = [];
+  collectErrors(page, errors);
+  await openEditorWorkspace(page);
+  const spans = (pattern) => shownPanel(page).locator('.cm-content span').filter({ hasText: pattern }).first();
+  await clickFile(page, { type: 'file', machine, path: first });
+  await spans(/^const$/).waitFor();
+  await clickFile(page, { type: 'file', machine, path: second });
+  await spans(/^let$/).waitFor();
+  await page.evaluate(() => {
+    window.flashes = 0;
+    requestAnimationFrame(function sample() {
+      const content = [...document.querySelectorAll('.sidebar-panel')].find(panel => panel.checkVisibility())?.querySelector('.cm-content');
+      if (content?.textContent.includes('alpha') && ![...content.querySelectorAll('span')].some(span => span.textContent === 'const')) window.flashes++;
+      if (!window.stopSample) requestAnimationFrame(sample);
+    });
+  });
+  await clickFile(page, { type: 'file', machine, path: first });
+  await spans(/^const$/).waitFor();
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { window.stopSample = true; });
+  assert.equal(await page.evaluate(() => window.flashes), 0);
+  // A changed file is parsed again when it is opened later.
+  await shownPanel(page).locator('.cm-content .cm-line').first().click();
+  await page.keyboard.press('A');
+  await page.keyboard.type('const beta = 2;');
+  await page.keyboard.press('Escape');
+  await until(() => readFileSync(first, 'utf8').includes('const beta = 2;'));
+  await clickFile(page, { type: 'file', machine, path: second });
+  await spans(/^let$/).waitFor();
+  await clickFile(page, { type: 'file', machine, path: first });
+  const firstLine = shownPanel(page).locator('.cm-content .cm-line').first();
+  await until(async () => (await firstLine.innerText()).includes('const beta = 2;'));
+  const keywords = firstLine.locator('span').filter({ hasText: /^const$/ });
+  await until(async () => (await keywords.count()) === 2);
+  assert.equal(await keywords.count(), 2);
   assert.deepEqual(errors, []);
 }));
 

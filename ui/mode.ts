@@ -179,13 +179,13 @@ function editingFor(id: string, { comment, indentAfter }: SyntaxLanguage) {
   return extra;
 }
 
-export function modeFor(context: UiContext, path: string): Extension {
+export function modeFor(context: UiContext, path: string, owner?: object): Extension {
   const mode = new Compartment();
   const getMode = () => {
     const id = languageOf(path);
     if (!id) return [];
     const rule = languages[id];
-    return [syntaxLanguage(context, id, rule), editingFor(id, rule)];
+    return [syntaxLanguage(context, id, rule, owner), editingFor(id, rule)];
   };
   return [mode.of(getMode()), ViewPlugin.define(view => ({
     destroy: subscribeModes(() => view.dispatch({ effects: mode.reconfigure(getMode()) })),

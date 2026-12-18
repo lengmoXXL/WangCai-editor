@@ -218,7 +218,7 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
           colours.of(editorTheme(context.host.config, file.path)),
           ...chrome,
           opened.history,
-          modeFor(context, file.path),
+          modeFor(context, file.path, opened.buffer),
           server.of(link),
           wrapping.of(wrap ? EditorView.lineWrapping : []),
           previewComp.of(previewExtension),

@@ -44,7 +44,20 @@ const tokenTags: Record<string, Tag> = {
 const closes: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
 const opens: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
 
-export function syntaxLanguage(context: UiContext, id: string, rule: SyntaxLanguage) {
+// A language instance is rebuilt each time a file is shown, so its cache lives on the file's buffer. Only the converted
+// tree is reused; the root is rebuilt with the current language's data facet.
+type CachedTree = { rule: SyntaxLanguage; id: string; source: string; tree: Tree; from: number };
+const caches = new WeakMap<object, CachedTree>();
+const recall = (owner: object | undefined, rule: SyntaxLanguage, id: string, source: string) => {
+  if (!owner) return;
+  const hit = caches.get(owner);
+  return hit && hit.rule === rule && hit.id === id && hit.source === source ? hit : undefined;
+};
+const remember = (owner: object | undefined, rule: SyntaxLanguage, id: string, source: string, tree: Tree, from: number) => {
+  if (owner) caches.set(owner, { rule, id, source, tree, from });
+};
+
+export function syntaxLanguage(context: UiContext, id: string, rule: SyntaxLanguage, owner?: object) {
   const { comment } = rule;
   const data = defineLanguageFacet(comment === undefined ? {} : {
     commentTokens: typeof comment === 'string' ? { line: comment } : { block: { open: comment[0], close: comment[1] } },
@@ -79,9 +92,20 @@ export function syntaxLanguage(context: UiContext, id: string, rule: SyntaxLangu
     queued = undefined;
     parsing = true;
     try {
-      const response = await context.ui.request<string | undefined>('syntax-parse', { id, text: current.text.toString() });
-      const token: SyntaxToken | undefined = response && JSON.parse(response);
-      if (token) current.tree = new Tree(top, [convert(token)], [token.from], current.text.length);
+      const source = current.text.toString();
+      // A hit must fill the tree before the first await; createParse only returns a finished tree when it is set synchronously.
+      const hit = recall(owner, rule, id, source);
+      if (hit) {
+        current.tree = new Tree(top, [hit.tree], [hit.from], current.text.length);
+      } else {
+        const response = await context.ui.request<string | undefined>('syntax-parse', { id, text: source });
+        const token: SyntaxToken | undefined = response && JSON.parse(response);
+        if (token) {
+          const child = convert(token);
+          current.tree = new Tree(top, [child], [token.from], current.text.length);
+          remember(owner, rule, id, source, child, token.from);
+        }
+      }
     } catch (error) { console.warn(`无法解析 ${id}`, error); }
     current.tree ??= new Tree(top, [], [], current.text.length);
     current.finish();
