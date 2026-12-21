@@ -1,11 +1,13 @@
 import { indentLess, indentMore } from '@codemirror/commands';
-import { indentService, syntaxTree } from '@codemirror/language';
-import { Compartment, Prec, RangeSet, RangeValue, StateField, type EditorState, type Extension, type Line, type Range } from '@codemirror/state';
+import { indentService, indentUnit, language, syntaxTree } from '@codemirror/language';
+import { Compartment, Prec, RangeSet, RangeValue, StateField, type EditorState, type Extension, type Line, type Range, type Text } from '@codemirror/state';
 import { EditorView, ViewPlugin, keymap, type Command } from '@codemirror/view';
 import { NodeProp, type SyntaxNode, type Tree } from '@lezer/common';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
 import { CodeMirror, Vim, type ActionFn } from '@replit/codemirror-vim';
+import { closedHtmlBlock, markdownPrefix } from '../markdown-list';
 import { languageForPath, type SyntaxLanguage, type SyntaxLanguages } from '../shared';
+import { editingPrefix, renumberLists } from './list';
 import { syntaxLanguage } from './syntax';
 import { inserting, viewOf } from './view';
 
@@ -34,12 +36,14 @@ class EmbeddedRegion extends RangeValue {
   endSide = 1;
 }
 const embeddedRegion = new EmbeddedRegion();
-const embeddedNames = new Set(['FencedCode', 'CodeBlock', 'raw_text', 'comment']);
-const collectEmbedded = (tree: Tree) => {
+const embeddedNames = new Set(['FencedCode', 'CodeBlock', 'minus_metadata', 'plus_metadata', 'html_block', 'raw_text', 'comment']);
+const collectEmbedded = (tree: Tree, doc: Text) => {
   const ranges: Range<EmbeddedRegion>[] = [];
   tree.iterate({ enter(node) {
     if (!embeddedNames.has(node.name)) return;
-    ranges.push(embeddedRegion.range(node.from, node.to));
+    // A caret after an explicit HTML closing delimiter can continue its list item.
+    const closed = node.name === 'html_block' && closedHtmlBlock(doc.sliceString(node.from, node.to).trimStart());
+    ranges.push(embeddedRegion.range(node.from, closed ? node.to - 1 : node.to));
     return false;
   } });
   return RangeSet.of(ranges);
@@ -47,12 +51,12 @@ const collectEmbedded = (tree: Tree) => {
 const embeddedRegions = StateField.define<RangeSet<EmbeddedRegion> | undefined>({
   create(state) {
     const tree = syntaxTree(state);
-    if (tree.length >= state.doc.length) return collectEmbedded(tree);
+    if (tree.length >= state.doc.length) return collectEmbedded(tree, state.doc);
   },
   update(value, transaction) {
     const tree = syntaxTree(transaction.state);
     if (tree.length < transaction.newDoc.length) return value?.map(transaction.changes);
-    return tree === syntaxTree(transaction.startState) ? value : collectEmbedded(tree);
+    return tree === syntaxTree(transaction.startState) ? value : collectEmbedded(tree, transaction.newDoc);
   },
 });
 
@@ -62,17 +66,19 @@ function canInsertMarkup(state: EditorState, position: number) {
 }
 
 // The prefix a continuing list/quote line carries; undefined when the line opens no block.
-function continuation(line: Line, increment: boolean) {
-  const prefix = /^[ \t]*(?:>[ \t]*)*/.exec(line.text)![0];
-  const marker = /^(?:(\d{1,9})([.)])|([-+*]))([ \t]+)(?:\[(?:[^\s[\]]| )\]([ \t]+))?/.exec(line.text.slice(prefix.length));
-  if (!marker && !prefix.includes('>')) return undefined;
-  const content = prefix.length + (marker?.[0].length ?? 0);
-  let next = prefix;
+function continuation(state: EditorState, line: Line, position: number) {
+  const { prefix, quote, marker } = editingPrefix(state, line, canInsertMarkup);
+  if ((!marker && !quote) || !canInsertMarkup(state, position)) return;
+  let content = prefix.length + (marker?.width ?? 0);
+  let next = line.text.slice(0, content);
   if (marker) {
-    const [, number, delimiter, bullet, gap, taskGap] = marker;
-    next += (number ? `${Number(number) + (increment ? 1 : 0)}${delimiter}` : bullet) + gap;
+    if (!marker.gap) next += ' ';
     // Obsidian starts the next task unchecked, whatever status the line carried.
-    if (taskGap) next += `[ ]${taskGap}`;
+    const task = /^\[(?:[^\s[\]]| )\]([ \t]+|$)/.exec(line.text.slice(content));
+    if (task) {
+      next += `[ ]${task[1] || ' '}`;
+      content += task[0].length;
+    }
   }
   return { prefix, marker, content, next };
 }
@@ -82,9 +88,9 @@ const markdownKeys = keymap.of([{
   run(view) {
     const { state } = view;
     const caret = state.selection.main;
-    if (state.readOnly || !caret.empty || !canInsertMarkup(state, caret.head)) return false;
+    if (!inserting(view) || state.readOnly || !caret.empty) return false;
     const line = state.doc.lineAt(caret.head);
-    const cont = continuation(line, true);
+    const cont = continuation(state, line, caret.head);
     if (!cont || caret.head < line.from + cont.content) return false;
     if (!line.text.slice(cont.content).trim()) {
       const from = line.from + (cont.marker ? cont.prefix.length : cont.prefix.lastIndexOf('>'));
@@ -97,11 +103,25 @@ const markdownKeys = keymap.of([{
 }]);
 
 function indentItem(view: EditorView, indent: Command) {
-  if (!inserting(view)) return false;
+  if (!inserting(view) || view.state.readOnly) return false;
   const { state } = view;
   const line = state.doc.lineAt(state.selection.main.head);
-  if (!canInsertMarkup(state, line.from) || !continuation(line, false)?.marker) return false;
-  return indent(view);
+  const { prefix, quote, spaces, marker } = editingPrefix(state, line, canInsertMarkup);
+  if (!marker || !canInsertMarkup(state, line.from + prefix.length)) return false;
+  if (!quote) return indent(view);
+  const from = line.from + quote.length;
+  const unit = state.facet(indentUnit);
+  if (indent === indentMore) {
+    // In a compact quote (>1.) the first space we add will belong to the quote.
+    const insert = quote.endsWith('>') ? ' ' + unit : unit;
+    view.dispatch({ changes: { from, insert }, userEvent: 'input.indent' });
+  } else {
+    const compact = spaces === unit && quote.endsWith('> ') && line.number > 1 &&
+      markdownPrefix(state.doc.line(line.number - 1).text).quote === quote.trimEnd();
+    const changes = { from: compact ? from - 1 : from, to: from + Math.min(spaces.length, unit.length) };
+    view.dispatch({ changes, userEvent: 'input.indent' });
+  }
+  return true;
 }
 
 // In a list, Tab and Shift-Tab in insert mode move the item's line in and out by one step; anywhere else the keys are
@@ -114,32 +134,21 @@ const listIndent = Prec.highest(keymap.of([{
   run: (view) => indentItem(view, indentLess),
 }]));
 
-const markdownViews = new Set<EditorView>();
-const markdownView = ViewPlugin.define(view => {
-  markdownViews.add(view);
-  return { destroy: () => { markdownViews.delete(view); } };
-});
-
 // Vim's o/O action is not exported for delegation, so mirror its cursor handling and add the Markdown marker.
 // actionArgs comes straight from the keymap, so it stays correct through dot, count, and macro replay alike.
 Vim.defineAction('newLineAndEnterInsertMode', function (this: { enterInsertMode: ActionFn }, cm, actionArgs, vim) {
   vim.insertMode = true;
-  const view = viewOf(cm);
-  const markdown = view && markdownViews.has(view) ? view : undefined;
+  const state = viewOf(cm)?.state;
   const after = actionArgs.after!;
   const cursor = cm.getCursor();
-  const source = markdown?.state.doc.line(cursor.line + 1);
-  const cont = markdown && source && canInsertMarkup(markdown.state, source.from) ? continuation(source, after) : undefined;
+  const source = state?.facet(language)?.name === 'markdown' ? state.doc.line(cursor.line + 1) : undefined;
+  const cont = state && source && continuation(state, source, after ? source.to : source.from);
   const beforeStart = cursor.line === cm.firstLine() && !after;
-  if (cont && beforeStart) {
-    cm.replaceRange(`${cont.next}\n`, { line: cm.firstLine(), ch: 0 });
-    cm.setCursor(cm.firstLine(), cont.next.length);
-  } else if (cont && after) {
-    cm.replaceRange(`\n${cont.next}`, { line: cursor.line, ch: cm.getLine(cursor.line).length });
-    cm.setCursor(cursor.line + 1, cont.next.length);
-  } else if (cont) {
-    cm.replaceRange(`${cont.next}\n`, { line: cursor.line, ch: 0 });
-    cm.setCursor(cursor.line, cont.next.length);
+  if (cont) {
+    if (after) cm.replaceRange(`\n${cont.next}`, { line: cursor.line, ch: cm.getLine(cursor.line).length });
+    else cm.replaceRange(`${cont.next}\n`, { line: cursor.line, ch: 0 });
+    const line = after ? cursor.line + 1 : cursor.line;
+    cm.setCursor(line, cm.getLine(line).length);
   } else if (beforeStart) {
     cm.replaceRange('\n', { line: cm.firstLine(), ch: 0 });
     cm.setCursor(cm.firstLine(), 0);
@@ -175,7 +184,7 @@ function editingFor(id: string, { comment, indentAfter }: SyntaxLanguage) {
     view.dispatch({ changes: { from, insert: `>${closing}` }, selection: { anchor: from + 1 }, userEvent: 'input.type' });
     return true;
   }));
-  if (id === 'markdown') extra.push(embeddedRegions, markdownKeys, markdownView, listIndent);
+  if (id === 'markdown') extra.push(embeddedRegions, markdownKeys, listIndent, renumberLists(canInsertMarkup));
   return extra;
 }
 

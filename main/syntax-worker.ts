@@ -242,18 +242,13 @@ async function parse({ id, text }: SyntaxDocument) {
   const languages = id === 'markdown' || grammar.injections ? await readRegistry().catch(() => active.languages) : active.languages;
   if (id !== 'markdown') return codeTree(grammar, text, 0, languages);
   const inline = grammar.inline!;
-  let source = text.endsWith('\n') ? text : `${text}\n`;
-  // Keep a leading rule and the following Markdown when the opening delimiter has no metadata below it.
-  if (/^---[ \t]*\n/.test(source)) {
-    const firstLine = source.split('\n', 2)[1];
-    if (firstLine.trim() !== '---' && !firstLine.includes(':')) source = `***${source.slice(3)}`;
-  }
-  return read(grammar, source, (root, captures) => markdownTree(text, root, captures,
+  return markdownTree(text,
+    (text, project) => read(grammar, text, project),
     (text, project) => read(inline, text, project),
     async (name, text, offset) => {
       const nested = await embeddedGrammar(languages, name);
       if (nested) return codeTree(nested, text, offset);
-    }));
+    });
 }
 
 port.on('message', async (request: SyntaxRequest) => {

@@ -1,7 +1,8 @@
 import type { Node } from 'web-tree-sitter';
+import { listLines, startsProperties } from '../markdown-list';
 import { wikiSpans, type SyntaxToken } from '../shared';
 
-type Inline = (source: string, read: (root: Node, captures: Map<number, string>) => SyntaxToken[]) => SyntaxToken[];
+type Parse<T> = (source: string, read: (root: Node, captures: Map<number, string>) => T) => T;
 type Code = (name: string, source: string, offset: number) => Promise<SyntaxToken | undefined>;
 
 const repeatingDelimiter = /^`+|^~+/;
@@ -90,7 +91,47 @@ const blockNames: Record<string, string> = {
   pipe_table_header: 'TableHeader', pipe_table_row: 'TableRow', thematic_break: 'HorizontalRule',
 };
 
-export function markdownTree(source: string, root: Node, captures: Map<number, string>, inline: Inline, code: Code) {
+// Tree-sitter expects children to reach the parent's text column. Pad only its input, then walk
+// the tokens in source order to put every range back in the editor's coordinates.
+export async function markdownTree(text: string, parse: Parse<Promise<SyntaxToken>>, inline: Parse<SyntaxToken[]>, code: Code) {
+  const gaps: { from: number; to: number }[] = [];
+  let source = '', end = 0;
+  const lines = text.split('\n');
+  for (const { from, padding, item } of listLines(lines)) {
+    // A multi-digit or empty first marker otherwise stays in the parent's paragraph.
+    const separate = item?.paragraph && item.depth && item.first === from && !item.interrupts;
+    if (!padding && !separate) continue;
+    source += text.slice(end, from);
+    end = from;
+    const start = source.length;
+    if (separate) source += '\n' + item.prefix;
+    source += ' '.repeat(padding);
+    gaps.push({ from: start, to: source.length });
+  }
+  source += text.slice(end);
+  let input = source.endsWith('\n') ? source : `${source}\n`;
+  if (lines[0].trimEnd() === '---' && !startsProperties(lines[1] ?? '')) input = `***${input.slice(3)}`;
+  const tree = await parse(input, (root, captures) => blockTokens(source, root, captures, inline, code));
+  if (!gaps.length) return tree;
+  let index = 0, removed = 0;
+  const original = (pos: number) => {
+    for (; index < gaps.length; index++) {
+      const { from, to } = gaps[index];
+      if (pos < to) return Math.min(pos, from) - removed;
+      removed += to - from;
+    }
+    return pos - removed;
+  };
+  const restore = (node: SyntaxToken) => {
+    node.from = original(node.from);
+    node.children?.forEach(restore);
+    node.to = original(node.to);
+  };
+  restore(tree);
+  return tree;
+}
+
+function blockTokens(source: string, root: Node, captures: Map<number, string>, inline: Parse<SyntaxToken[]>, code: Code) {
   const pending: Promise<void>[] = [];
   const textWithoutPrefixes = (node: Node, to: number) => {
     let at = node.startIndex, text = '';
@@ -156,7 +197,7 @@ export function markdownTree(source: string, root: Node, captures: Map<number, s
       if (status === undefined) return [content];
       return [{ name: 'Task', from, to: after, children: [{ name: 'TaskMarker', from, to: after, capture: 'text.task' }] }, content];
     }
-    if (type.startsWith('list_marker_')) return [{ name: 'ListMark', from, to }];
+    if (type.startsWith('list_marker_')) return [{ name: 'ListMark', from: to - source.slice(from, to).trimStart().length, to }];
     if (type.startsWith('task_list_marker_')) return [{ name: 'Task', from, to, children: [{ name: 'TaskMarker', from, to, capture: 'text.task' }] }];
     if (type.startsWith('atx_h') && type.endsWith('_marker')) return [{ name: 'HeaderMark', from, to, capture: 'text.title' }];
     if (type === 'pipe_table') {

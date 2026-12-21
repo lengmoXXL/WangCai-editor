@@ -203,6 +203,178 @@ test('o and O continue Markdown lists, including the first line', { timeout: 120
   assert.deepEqual(errors, []);
 }));
 
+test('Enter, o, O and dd renumber only the edited siblings in the file', { timeout: 120000 }, () => withWindow('wangcai-editor-renumber', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'numbers.md');
+  const nested = '  7) nested\n  7) child\n';
+  const tail = '\ntext\n\n0) zero\n9) next\n';
+  const source = `9. first\n1. second\n${nested}1. [x] task\n1. last\n${tail}`;
+  await showWritten(page, file, source, 'first');
+  const lines = lineBoxes(shownPanel(page));
+  const saved = text => until(() => readFileSync(file, 'utf8') === text);
+  await md(page, 'cm-md-list-number').first().waitFor();
+  await lines.filter({ hasText: 'first' }).click();
+  await page.keyboard.press('A');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('added');
+  await page.keyboard.press('Escape');
+  const inserted = `9. first\n10. added\n11. second\n${nested}12. [x] task\n13. last\n${tail}`;
+  await saved(inserted);
+  await page.keyboard.press('d');
+  await page.keyboard.press('d');
+  await saved(`9. first\n10. second\n${nested}11. [x] task\n12. last\n${tail}`);
+  await page.keyboard.press('u');
+  await saved(inserted);
+  await previewToggle(page).click();
+  await lines.filter({ hasText: 'child' }).click();
+  await page.keyboard.press('O');
+  await page.keyboard.type('above');
+  await page.keyboard.press('Escape');
+  await saved(inserted.replace(nested, '  7) nested\n  8) above\n  9) child\n'));
+  await page.keyboard.press('o');
+  await page.keyboard.type('below');
+  await page.keyboard.press('Escape');
+  await saved(inserted.replace(nested, '  7) nested\n  8) above\n  9) below\n  10) child\n'));
+  assert.deepEqual(errors, []);
+}));
+
+test('Tab and Shift-Tab update both levels of a quoted ordered list', { timeout: 120000 }, () => withWindow('wangcai-editor-ordered-indent', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'indent.md');
+  const source = '> 8. first\n> 9. second\n> 10. third\n';
+  await showWritten(page, file, source, 'first');
+  await md(page, 'cm-md-list-number').first().waitFor();
+  await lineBoxes(shownPanel(page)).filter({ hasText: 'second' }).click();
+  await page.keyboard.press('A');
+  await page.keyboard.press('Tab');
+  await until(() => readFileSync(file, 'utf8') === '> 8. first\n>   1. second\n> 9. third\n');
+  await page.keyboard.press('Shift+Tab');
+  await until(() => readFileSync(file, 'utf8') === source);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('child');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('sibling');
+  await page.keyboard.press('Escape');
+  await until(() => readFileSync(file, 'utf8') === '> 8. first\n> 9. second\n>   1. child\n>   2. sibling\n> 10. third\n');
+  assert.deepEqual(errors, []);
+}));
+
+test('Markdown list edits keep compact quotes and separate numbering after a delimiter change', { timeout: 120000 }, () => withWindow('wangcai-editor-list-compact', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'compact.md');
+  const source = '>1. head\n>2. next\n>3. tail\n\n3. first\n4. middle\n5. end\n\ntext\n\n1. one\n2. <!-- todo -->\n3. three\n';
+  await showWritten(page, file, source, 'head');
+  await md(page, 'cm-md-list-number').first().waitFor();
+  const lines = lineBoxes(shownPanel(page));
+  await lines.filter({ hasText: 'next' }).click();
+  await page.keyboard.press('A');
+  await page.keyboard.press('Tab');
+  await until(() => readFileSync(file, 'utf8') === source.replace('>2. next\n>3.', '>   1. next\n>2.'));
+  await page.keyboard.press('Shift+Tab');
+  await until(() => readFileSync(file, 'utf8') === source);
+  await page.keyboard.press('Escape');
+  await lines.filter({ hasText: 'middle' }).click();
+  await page.keyboard.type('0lr)');
+  const split = source.replace('4. middle', '4) middle');
+  await until(() => readFileSync(file, 'utf8') === split);
+  await lines.filter({ hasText: 'todo' }).click();
+  await page.keyboard.press('A');
+  await page.keyboard.press('Tab');
+  await until(() => readFileSync(file, 'utf8') === split.replace('2. <!--', '  1. <!--').replace('3. three', '2. three'));
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Escape');
+  await until(() => readFileSync(file, 'utf8') === split);
+  await page.keyboard.press('O');
+  await page.keyboard.type('above');
+  await page.keyboard.press('Escape');
+  await until(() => readFileSync(file, 'utf8') === split.replace('2. <!--', '2. above\n3. <!--').replace('3. three', '4. three'));
+  assert.deepEqual(errors, []);
+}));
+
+test('Markdown list keys distinguish indented prose, a reference definition and closed HTML', { timeout: 120000 }, () => withWindow('wangcai-editor-list-context', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'context.md');
+  const source = 'plain\n    1. literal\n    2. example\n\n[ref]: /doc\n10. first\n11. <!-- note -->\n12. last\n\nx\n\n1. <pre>final</pre>\n';
+  await showWritten(page, file, source, 'plain');
+  await md(page, 'cm-md-list-number').first().waitFor();
+  const lines = lineBoxes(shownPanel(page));
+  await lines.filter({ hasText: 'first' }).click();
+  await page.keyboard.press('A');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('second');
+  await page.keyboard.press('Escape');
+  const inserted = source.replace('11. <!--', '11. second\n12. <!--').replace('12. last', '13. last');
+  await until(() => readFileSync(file, 'utf8') === inserted);
+  await lines.filter({ hasText: 'note' }).click();
+  await page.keyboard.press('o');
+  await page.keyboard.type('after');
+  await page.keyboard.press('Escape');
+  const after = inserted.replace('13. last', '13. after\n14. last');
+  await until(() => readFileSync(file, 'utf8') === after);
+  await lines.filter({ hasText: /^x$/ }).click();
+  await page.keyboard.press('A');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Escape');
+  const joined = after.replace('\nx\n', '\n\n').replace('1. <pre>', '15. <pre>');
+  await until(() => readFileSync(file, 'utf8') === joined);
+  await lines.filter({ hasText: 'final' }).click();
+  await page.keyboard.press('A');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('done');
+  await page.keyboard.press('Escape');
+  await until(() => readFileSync(file, 'utf8') === joined + '16. done\n');
+  await lines.filter({ hasText: 'example' }).click();
+  await page.keyboard.press('A');
+  await page.keyboard.type('s');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('continued');
+  await page.keyboard.press('Escape');
+  await until(() => readFileSync(file, 'utf8').includes('continued'));
+  assert.match(readFileSync(file, 'utf8'), /examples\n *continued\n/);
+  assert.deepEqual(errors, []);
+}));
+
+test('pasted Markdown lists skip literal blocks and continue across quotes and wrapped lines', { timeout: 120000 }, () => withWindow('wangcai-editor-list-blocks', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'blocks.md');
+  const source = [
+    '---', 'example: |', '  1. plain', '  9. plain', '---', '',
+    '<pre>', '1. literal', '9. literal', '</pre>', '',
+    '<!DOCTYPE', '1. literal', '9. literal', '>', '',
+    '<data id="a>b">', '1. literal', '9. literal', '</data>', '',
+    '```some code```', '', '> 9) quoted', 'unmarked wrap', '    2025. example', '> 9) again', '',
+    '- > ~~~', '  > 1. demo', '  > 9. literal', '  > ~~~',
+    '- - ~~~', '    1. demo', '    9. literal', '    ~~~', '- done', '',
+    '1.     ~~~', '  1. child A', '  1. child B', '2. end', '',
+    '~~~', '1. literal', '9. literal', '  ~~~', '',
+    '1. parent', '  > 1. child', '> 8. outside', '> 9. next', '',
+    'Paragraph', '1.', '    continued', '2022. release', '2024. update',
+    '1. first', 'wrapped', '<br>', '1. second', '  > note', '1. third',
+    '  ~~~', '  > 1. code', '  > 9. code', '  ~~~', '1. last', '',
+  ].join('\n');
+  await showWritten(page, file, '# End\n', 'End');
+  await md(page, 'cm-md-h1').first().waitFor();
+  await lineBoxes(shownPanel(page)).first().click();
+  await page.keyboard.press('I');
+  await page.evaluate(text => navigator.clipboard.writeText(text), source);
+  await page.keyboard.press('Meta+v');
+  await page.keyboard.press('Escape');
+  const pasted = source.replace('9) again', '10) again').replace('1. child B', '2. child B')
+    .replace('1. second', '2. second').replace('1. third', '3. third').replace('1. last', '4. last');
+  await until(() => readFileSync(file, 'utf8') === pasted + '# End\n');
+  await lineBoxes(shownPanel(page)).filter({ hasText: 'first' }).click();
+  await page.keyboard.press('O');
+  await page.keyboard.type('added');
+  await page.keyboard.press('Escape');
+  const edited = pasted.replace('1. first', '1. added\n2. first').replace('2. second', '3. second')
+    .replace('3. third', '4. third').replace('4. last', '5. last');
+  await until(() => readFileSync(file, 'utf8') === edited + '# End\n');
+  await lineBoxes(shownPanel(page)).filter({ hasText: '2024. update' }).click();
+  await page.keyboard.press('A');
+  await page.keyboard.type('x');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('continued');
+  await page.keyboard.press('Escape');
+  await until(() => readFileSync(file, 'utf8') === edited.replace('update', 'updatex\ncontinued') + '# End\n');
+  assert.deepEqual(errors, []);
+}));
+
 test('vim paste keeps its text without gaining a Markdown list marker', { timeout: 120000 }, () => withWindow('wangcai-editor-list-paste', lists, async ({ home, page, errors }) => {
   const file = join(home, 'paste.md');
   await showWritten(page, file, '- head\n\ntail\n', 'head');
@@ -527,7 +699,7 @@ test('every rendered block starts where the line number gutter ends, and each nu
       // A line the preview does not pad as a block of its own keeps no padding of its own either, while a code block
       // and a quote are padded as the blocks they are, which CodeMirror's own line padding would otherwise outrank.
       for (const pad of plain) assert.equal(pad, '0px', `a plain line is padded ${pad}`);
-      assert.deepEqual(code, ['6px 12px 4px', '6px 12px 6px']);
+      assert.deepEqual(code, ['6px 12px 4px', '6px 12px']);
       assert.deepEqual(quote, ['0px 0px 0px 8px']);
       // A heading lifts its line, a code block pads it, a heading may wrap, and a picture may stand alone: the number
       // stays on the foot of the line's first text or picture.
@@ -547,21 +719,41 @@ test('every rendered block starts where the line number gutter ends, and each nu
   }
 });
 
-test('ordered list previews count from each list’s first marker', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-list-numbers', lists, async ({ home, page, errors }) => {
+test('two spaces nest ordered items, bullets and tasks without moving their source ranges', { timeout: 120000 }, () => withWindow('wangcai-editor-list-nesting', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'nested.md');
+  const source = '# Lists\n\n10. parent\n  1. child\n    1. **deep**\n    2. [ ] task\n  2. sibling\n    - bullet\n11. last\n';
+  await showWritten(page, file, source, 'Lists');
+  const panel = shownPanel(page);
+  await md(page, 'cm-md-bold').waitFor();
+  assert.deepEqual(await md(page, 'cm-md-list-number').allTextContents(), ['10.', '1.', '1.', '2.', '11.']);
+  assert.equal(await md(page, 'cm-md-bullet').count(), 1);
+  const row = text => lineBoxes(panel).filter({ hasText: text });
+  const child = await listTextLeft(row('child'), 'child');
+  const sibling = await listTextLeft(row('sibling'), 'sibling');
+  const bullet = await listTextLeft(row('bullet'), 'bullet');
+  assert.equal(child, sibling);
+  assert.ok(bullet > child);
+  await taskBoxes(panel).click();
+  await until(() => readFileSync(file, 'utf8') === source.replace('[ ]', '[x]'));
+  assert.deepEqual(errors, []);
+}));
+
+test('ordered list previews show the source numbers even when repeated or changed on disk', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-list-numbers', lists, async ({ home, page, errors }) => {
   const file = join(home, 'ordered.md');
-  const source = '# Lists\n\n> 4. first\n>    continuation\n>\n>    7) nested\n>    7) child\n>\n> 1. [ ] task\n> 1. last\n\n0) zero\n9) next\n';
+  const source = '# Lists\n\n> 4. first\n>    continuation\n>\n>    7) nested\n>    7) child\n>\n> 1. [ ] task\n> 1. last\n\n0) zero\n09) next\n';
   await showWritten(page, file, source, 'Lists');
   const numbers = md(page, 'cm-md-list-number');
-  await until(async () => (await numbers.allTextContents()).join(' ') === '4. 7) 8) 6. 0) 1)');
+  await until(async () => (await numbers.allTextContents()).join(' ') === '4. 7) 7) 1. 0) 09)');
   const scale = await numbers.first().evaluate(el => parseFloat(getComputedStyle(el).fontSize) /
     parseFloat(getComputedStyle(el.closest('.cm-line')).fontSize));
   assert.ok(Math.abs(scale - 0.85) < 0.01, `number scale is ${scale}`);
   const lines = lineBoxes(shownPanel(page));
-  await numbers.filter({ hasText: /^6\.$/ }).click();
+  await numbers.filter({ hasText: /^1\.$/ }).click();
   await until(async () => (await lines.filter({ hasText: '1. last' }).count()) === 1);
   await lines.first().click();
   writeFileSync(file, source.replace('> 4. first', '> 9. first'));
-  await until(async () => (await numbers.allTextContents()).join(' ') === '9. 7) 8) 11. 0) 1)');
+  await until(async () => (await numbers.allTextContents()).join(' ') === '9. 7) 7) 1. 0) 09)');
+  assert.equal(readFileSync(file, 'utf8'), source.replace('> 4. first', '> 9. first'));
   assert.deepEqual(errors, []);
 }));
 
@@ -572,16 +764,15 @@ test('ordered list numbers take the bullet’s colour, column and line', { timeo
   const lines = lineBoxes(panel);
   await lines.filter({ hasText: 'tail' }).first().click();
   const numbers = panel.locator('.cm-md-list-number');
-  await until(async () => (await numbers.allTextContents()).join(' ') === '1. 2.');
+  await until(async () => (await numbers.allTextContents()).join(' ') === '1. 10.');
   assert.equal(await numbers.first().evaluate(el => getComputedStyle(el).color),
     await panel.locator('.cm-md-bullet').first().evaluate(el => getComputedStyle(el).color));
-  // The number keeps the column of its own text and takes the source's space after the mark along, so an ordered
-  // item's text starts where a bullet's does, whatever the source's marker was.
+  // A single digit and its delimiter take the bullet column. A second digit needs one more character.
   const dot = await listTextLeft(lines.filter({ hasText: 'dot' }), 'dot');
-  for (const text of ['one', 'ten']) {
-    const left = await listTextLeft(lines.filter({ hasText: text }), text);
-    assert.ok(Math.abs(left - dot) < 0.1, `"${text}" starts at ${left} instead of ${dot}`);
-  }
+  const one = await listTextLeft(lines.filter({ hasText: 'one' }), 'one');
+  const ten = await listTextLeft(lines.filter({ hasText: 'ten' }), 'ten');
+  assert.ok(Math.abs(one - dot) < 0.1);
+  assert.ok(ten > one);
   const delta = await numberCentreDelta(panel);
   assert.ok(delta <= 0.5, `number off the text's x-height centre by ${delta}px`);
   assert.deepEqual(errors, []);
@@ -762,7 +953,7 @@ describe('Markdown code block previews', () => {
       'tail',
     ].join('\n');
     await showWritten(page, file, source, 'tail');
-    await lineBoxes(shownPanel(page)).filter({ hasText: 'tail' }).click();
+    await lineBoxes(shownPanel(page)).filter({ hasText: /^tail$/ }).click();
     await until(async () => (await md(page, 'cm-md-codeblock-hidden').count()) > 0);
     const text = await md(page, 'cm-md-codeblock').evaluateAll((lines) => lines.map((line) => line.textContent).filter(Boolean));
     assert.deepEqual(text, ['js', 'const fenced = 1;', 'const indented = 2;', 'js', 'const tight = 3;', 'js', '  const wide = 4;']);

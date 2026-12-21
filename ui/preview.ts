@@ -1,10 +1,11 @@
 import { highlightingFor, syntaxTree } from '@codemirror/language';
 import { Compartment, EditorSelection, Facet, RangeSet, StateField, type EditorState, type Range, type Text } from '@codemirror/state';
-import { NodeWeakMap, type SyntaxNode, type Tree } from '@lezer/common';
+import type { SyntaxNode, Tree } from '@lezer/common';
 import { highlightTree } from '@lezer/highlight';
 import { Decoration, EditorView, GutterMarker, ViewPlugin, WidgetType, gutterLineClass, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
 import { cursorLineDown, cursorLineUp, selectLineDown, selectLineUp } from '@codemirror/commands';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
+import { columnAt, startsProperties, tabWidth } from '../markdown-list';
 import { directoryOf, wikiSpans, type FileClick, type ImageBytes } from '../shared';
 
 // Markdown image paths refer to the machine hosting the file.
@@ -154,32 +155,15 @@ class TaskWidget extends WidgetType {
 }
 
 class ListMarkerWidget extends WidgetType {
-  constructor(readonly label: string, readonly prefix: string, readonly numbered = false) { super(); }
+  constructor(readonly prefix: string, readonly numbered: boolean) { super(); }
   toDOM() {
     const marker = document.createElement('span');
     marker.className = this.numbered ? 'cm-md-list-number' : 'cm-md-bullet';
-    marker.textContent = this.label;
+    marker.textContent = this.numbered ? this.prefix : '•';
     return listMarkerDOM(this.prefix, marker, this.numbered);
   }
-  eq(other: ListMarkerWidget) { return other.label === this.label && other.prefix === this.prefix && other.numbered === this.numbered; }
+  eq(other: ListMarkerWidget) { return other.prefix === this.prefix && other.numbered === this.numbered; }
   ignoreEvent() { return false; }
-}
-
-const listNumbers = new NodeWeakMap<Map<number, number>>();
-function orderedListNumber(list: SyntaxNode, from: number, doc: Text) {
-  let numbers = listNumbers.get(list);
-  if (!numbers) {
-    numbers = new Map();
-    let number: number | undefined;
-    for (const item of list.getChildren('ListItem')) {
-      const mark = item.getChild('ListMark');
-      if (!mark) continue;
-      number ??= parseInt(doc.sliceString(mark.from, mark.to), 10);
-      numbers.set(mark.from - list.from, number++);
-    }
-    listNumbers.set(list, numbers);
-  }
-  return numbers.get(from - list.from);
 }
 
 type Seg = { text: string } | { cls: string; href?: string; children: Seg[] };
@@ -442,15 +426,6 @@ const rangeRevealed = (active: Set<number>, doc: Text, from: number, to: number)
 const savedReferences = new WeakMap<ReturnType<typeof syntaxTree>, Map<string, string>>();
 const referenceKey = (label: string) => label.replace(/[\t\n\r ]+/g, ' ').replace(/^ | $/g, '').toLowerCase().toUpperCase();
 
-// Markdown measures indentation in four-column tabs. These walk the leading whitespace of a source line that belongs
-// to a code block: the container markers are hidden, and the block's own indentation is taken off the code text.
-const tabWidth = 4;
-const advanceColumn = (column: number, char: string) => char === '\t' ? column + tabWidth - (column % tabWidth) : column + 1;
-const columnAt = (text: string, end: number) => {
-  let column = 0;
-  for (let i = 0; i < end; i += 1) column = advanceColumn(column, text[i]);
-  return column;
-};
 const columnsFrom = (text: string, start: number) => columnAt(text, text.length) - columnAt(text, start);
 const quoteEnd = (text: string, depth: number) => {
   let at = 0;
@@ -471,13 +446,11 @@ const quoteMarkersEnd = (text: string, depth: number) => {
 
 function render(state: EditorState, tree: Tree, from: number, to: number): DecorationSet {
   const doc = state.doc;
-  // The first property distinguishes frontmatter from a leading rule followed by prose.
   let fmLast = 0;
-  if (doc.lines >= 2 && doc.line(1).text.trim() === '---') {
+  if (doc.lines >= 2 && doc.line(1).text.trim() === '---' && startsProperties(doc.line(2).text)) {
     for (let l = 2; l <= doc.lines; l++) {
       if (doc.line(l).text.trim() === '---') { fmLast = l; break; }
     }
-    if (fmLast > 2 && !doc.line(2).text.includes(':')) fmLast = 0;
   }
   const fmTo = fmLast ? doc.line(fmLast).to : -1;
   const reference = (label: string) => {
@@ -631,18 +604,9 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
           return;
         }
         if (revealed(from, to)) return;
-        const list = node.node.parent?.parent;
-        if (list?.name !== 'OrderedList') {
-          const prefix = sameLine ? doc.sliceString(from, sameLine.from) : '- ';
-          replace(from, sameLine?.from ?? to, new ListMarkerWidget('•', prefix));
-          return;
-        }
-        const number = orderedListNumber(list, from, doc);
-        if (number === undefined) return;
-        const label = `${number}${doc.sliceString(to - 1, to)}`;
-        // The number takes the column its own text needs and the source's space after the mark goes with it, so an
-        // ordered item's text starts where a bullet's does.
-        replace(from, sameLine?.from ?? to, new ListMarkerWidget(label, label, true));
+        const numbered = node.node.parent?.parent?.name === 'OrderedList';
+        const prefix = numbered ? doc.sliceString(from, to) : sameLine ? doc.sliceString(from, sameLine.from) : '- ';
+        replace(from, sameLine?.from ?? to, new ListMarkerWidget(prefix, numbered));
         return;
       }
       if (name === 'Blockquote') {
