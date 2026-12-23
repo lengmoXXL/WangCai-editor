@@ -229,8 +229,7 @@ a.cm-md-link { cursor: pointer; }
 
 /* The git comparison pane: the merge view under the shared header, scrolling as one box around its two editors. */
 .git-editor { flex: 1; min-height: 0; }
-.git-editor .cm-mergeView { height: 100%; overflow: auto; scrollbar-width: thin; scrollbar-color: transparent transparent; }
-.git-editor .cm-mergeView:hover { scrollbar-color: color-mix(in srgb, var(--wc-foreground) 20%, transparent) transparent; }
+.git-editor .cm-mergeView { height: 100%; overflow: auto; }
 /* The comparison reads as a diff: a red wash on the old side, a green wash on the new, and the changed words carried by a
    soft block behind them rather than the package's bright bottom underline. Selectors outrank the merge base theme. */
 .editor-diff .git-editor .cm-merge-a .cm-changedLine, .editor-diff .git-editor .cm-deletedChunk { background: color-mix(in srgb, var(--wc-red) 12%, transparent); }

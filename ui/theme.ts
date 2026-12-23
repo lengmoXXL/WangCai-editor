@@ -52,10 +52,6 @@ export function editorTheme({ font, fontSizes }: Settings, path: string, theme =
     '.cm-activeLine::before': { content: '""', position: 'absolute', inset: '0', zIndex: '-10', backgroundColor: theme.overlay },
     // The selection already highlights the active line.
     '&:has(.cm-selectionBackground) .cm-activeLine::before': { backgroundColor: 'transparent' },
-    '.cm-scroller::-webkit-scrollbar': { width: '10px', height: '10px' },
-    '.cm-scroller::-webkit-scrollbar-thumb': { backgroundColor: theme.muted, borderRadius: '5px' },
-    '.cm-scroller::-webkit-scrollbar-thumb:hover': { backgroundColor: theme.foreground },
-    '.cm-scroller::-webkit-scrollbar-corner': { backgroundColor: 'transparent' },
   }, { dark });
   const tokens = HighlightStyle.define([
     { tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment], color: theme.muted },
