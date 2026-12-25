@@ -14,11 +14,11 @@ export async function readDiff(connection: MachineConnection, query: DiffRequest
   const run = (cwd: string, args: string[]) => connection.subprocess.exec('git', [...flags, ...args], { cwd, env });
   const git = async (cwd: string, args: string[]) => {
     const { code, stdout, stderr } = await run(cwd, args);
-    if (code !== 0) throw new Error(Buffer.from(stderr).toString().trim() || `git ${args[0]} failed (${code})`);
+    if (code !== 0) throw new Error(Buffer.from(stderr).toString().trim() || `git ${args[0]} 失败（退出码 ${code}）`);
     return Buffer.from(stdout);
   };
   const repositoryPaths = async (absolute: string) => {
-    if (!posix.isAbsolute(absolute) || absolute.includes('\0')) throw new Error('Invalid repository path');
+    if (!posix.isAbsolute(absolute) || absolute.includes('\0')) throw new Error('仓库路径无效');
     const parents: string[] = [];
     for (let dir = posix.dirname(absolute); ; dir = posix.dirname(dir)) {
       parents.push(dir);
@@ -39,13 +39,13 @@ for dir do
   printf '\\0'
 done
 [ -n "$inside" ]`, 'sh', ...parents.reverse()], { cwd: '/', env });
-    if (result.code !== 0) throw new Error(Buffer.from(result.stderr).toString().trim() || 'Not a git repository');
+    if (result.code !== 0) throw new Error(Buffer.from(result.stderr).toString().trim() || '不是 Git 仓库');
     const paths = new Map<string, string>();
     const fields = Buffer.from(result.stdout).toString().split('\0');
     for (let i = 0; i + 2 < fields.length; i += 3) {
       const [directory, root, prefix] = fields.slice(i, i + 3);
       const path = posix.join(prefix.replace(/\n$/, ''), posix.relative(directory, absolute));
-      if (path === '.' || path.split('/').includes('..')) throw new Error('Invalid repository path');
+      if (path === '.' || path.split('/').includes('..')) throw new Error('仓库路径无效');
       paths.set(root.replace(/\n$/, ''), path);
     }
     return paths;
@@ -92,14 +92,17 @@ done
       changed = false;
       const stored = base.token === ':worktree' ? head : base;
       if (paths.size > 1 && oldPath === path && stored.entry) {
-        const against = stored.tree ? [stored.tree] : stored.token === ':index' ? [] : [`--${stored.token.slice(1)}`];
+        let against: string[];
+        if (stored.tree) against = [stored.tree];
+        else if (stored.token === ':index') against = [];
+        else against = [`--${stored.token.slice(1)}`];
         changed = (await run(root, ['diff', '--quiet', '--no-ext-diff', ...against, '--', path])).code === 1;
       }
     } else changed = base.entry?.mode !== head.entry?.mode || base.entry?.hash !== head.entry?.hash;
     candidates.push({ root, base, head, changed, entries: Number(!!base.entry) + Number(!!head.entry),
       revisions: Number(!!base.tree) + Number(!!head.tree) });
   }
-  if (!candidates.length) throw new Error('Invalid repository path');
+  if (!candidates.length) throw new Error('仓库路径无效');
   // Both checkouts can resolve HEAD. When they describe the same change equally well, keep the nearest one.
   candidates.sort((a, b) => Number(b.changed) - Number(a.changed) || b.entries - a.entries || b.revisions - a.revisions);
   const { root, base, head } = candidates[0];
@@ -107,7 +110,7 @@ done
   const largeContent = (size: number, program: string, args: string[]) => {
     if (!query.force) { tooLarge = Math.max(tooLarge, size); return Buffer.alloc(0); }
     return withCommandOutput(connection, program, args, { cwd: root, env }, async ({ code, stderr }, chunks) => {
-      if (code !== 0) throw new Error(Buffer.from(stderr).toString().trim() || `${program} failed (${code})`);
+      if (code !== 0) throw new Error(Buffer.from(stderr).toString().trim() || `${program} 失败（退出码 ${code}）`);
       return buffer(chunks);
     });
   };
@@ -132,8 +135,8 @@ done
       }
       // An uninitialized submodule still has its recorded commit in the superproject's index.
       if (!(await connection.fs.stat(posix.join(absolute, '.git')))) {
-        const { entry } = await storedSide(root, ':index', path);
-        return entry?.mode === '160000' ? blobOf(entry.mode, entry.hash) : Buffer.alloc(0);
+        const { entry: indexEntry } = await storedSide(root, ':index', path);
+        return indexEntry?.mode === '160000' ? blobOf(indexEntry.mode, indexEntry.hash) : Buffer.alloc(0);
       }
       const commit = (await git(absolute, ['rev-parse', '--verify', 'HEAD'])).toString().trim();
       const changes = await git(absolute, ['status', '--porcelain', '--untracked-files=normal']);
@@ -146,10 +149,10 @@ done
   const result: Diff = { oldText: '', newText: '' };
   const largest = Math.max(tooLarge, oldBytes.length, newBytes.length);
   if (largest > diffLimit && !query.force) return { ...result, tooLarge: largest };
-  if (oldBytes.includes(0) || newBytes.includes(0)) return { ...result, notice: 'Binary files cannot be compared as text' };
+  if (oldBytes.includes(0) || newBytes.includes(0)) return { ...result, notice: '二进制文件无法按文本比较' };
   try {
     const decoder = new TextDecoder(undefined, { fatal: true });
     result.oldText = decoder.decode(oldBytes); result.newText = decoder.decode(newBytes);
-  } catch { result.notice = 'Non-UTF-8 files cannot be compared as text'; }
+  } catch { result.notice = '非 UTF-8 文件无法按文本比较'; }
   return result;
 }

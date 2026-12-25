@@ -5,7 +5,6 @@ export type HistoryEntry = FileClick & { top?: number; side?: 'a' | 'b' };
 export type History = { entries: HistoryEntry[]; index: number };
 export type Cursor = FileClick & { line: number; column: number };
 
-// The channel is JSON, so language-server bytes travel as base64.
 // `workspace` is the directory of the workspace the file is shown in, on the file's own machine, when there is one.
 export type OpenOptions = { machine: FileClick['machine']; path: string; language: string; workspace?: string };
 export type LspProcess = { session: string; generation: number };
@@ -13,6 +12,7 @@ export type LspSession = LspProcess & {
   server: string; root: string; exit?: { code?: number };
   initializationOptions?: unknown; settings?: unknown; diagnostics?: boolean; timeout?: number;
 };
+// The channel is JSON, so language-server bytes travel as base64.
 export type LspData = LspProcess & { data: string };
 export type LspExit = LspProcess & { code?: number };
 

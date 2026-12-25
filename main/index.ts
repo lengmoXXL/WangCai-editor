@@ -34,10 +34,10 @@ export function activate(context: MainContext) {
   const { withConnection } = machines;
   const stopFiles = registerFiles(context, machines, lifetime.signal);
   const stopServers = registerLanguageServers(context, machines);
+  const stopSearch = registerSearch(context, machines);
+  const stopSyntax = registerSyntax(context);
 
   const handlers = [
-    ...registerSearch(context, machines),
-    ...registerSyntax(context),
     context.ui.handle('diff', (request: DiffRequest) =>
       withConnection(request.machine, connection => readDiff(connection, request))),
   ];
@@ -68,7 +68,9 @@ export function activate(context: MainContext) {
   return async () => {
     for (const remove of handlers) remove();
     lifetime.abort();
+    stopSearch();
     stopFiles();
+    stopSyntax();
     await stopServers();
     machines.disconnect();
   };

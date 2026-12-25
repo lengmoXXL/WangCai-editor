@@ -39,11 +39,14 @@ export function registerSyntax(context: MainContext) {
     pending.set(serial, { resolve, reject });
   });
 
-  return [
+  const handlers = [
     context.ui.handle('syntax-languages', () => request({ method: 'languages' })),
     context.ui.handle('syntax-status', (path: string) => request({ method: 'status', path })),
     context.ui.handle('syntax-prepare', (path: string) => request({ method: 'prepare', path })),
     context.ui.handle('syntax-parse', (document: SyntaxDocument) => request({ method: 'parse', document })),
-    () => { void worker.terminate(); },
   ];
+  return () => {
+    for (const remove of handlers) remove();
+    void worker.terminate();
+  };
 }

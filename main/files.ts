@@ -157,10 +157,12 @@ export function registerFiles(context: MainContext, { withConnection }: ReturnTy
       const named = target.replace(/\.md$/i, '');
       // A link with no target names the note it sits in.
       let path: string | undefined = target ? undefined : base;
-      for (const candidate of /\.md$/i.test(target) ? [target] : [target, `${target}.md`]) {
-        const at = posix.resolve(root, candidate);
-        const stat = await connection.fs.stat(at);
-        if (stat && !stat.isDirectory) { path = at; break; }
+      if (path === undefined) {
+        for (const candidate of /\.md$/i.test(target) ? [target] : [target, `${target}.md`]) {
+          const at = posix.resolve(root, candidate);
+          const stat = await connection.fs.stat(at);
+          if (stat && !stat.isDirectory) { path = at; break; }
+        }
       }
       if (!path) {
         // rg's globs are case-sensitive and read names as patterns, so the vault is listed and matched by name here.

@@ -97,6 +97,18 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
     void confirmDeath(session, running);
   };
 
+  const endRunning = (running: Running, code?: number) => {
+    const { session, generation: runningGeneration } = running.info;
+    if (sessions.get(session) !== running) return;
+    sessions.delete(session);
+    // The SDK may deliver an exit synchronously, before the renderer receives the open reply.
+    running.info.exit = { code };
+    // Losing the stream leaves the process ID live until the node acknowledges its close.
+    if (code === undefined) void confirmDeath(session, running);
+    else running.release();
+    context.ui.publish('lsp-exit', { session, generation: runningGeneration, code });
+  };
+
   const excluded = (patterns: string[], path: string) => patterns.some((pattern) => new RegExp('^' + pattern
     .replace(/[.+^$()|[\]\\?{}]/g, '\\$&')
     .replace(/\*\*/g, '\0')
@@ -157,16 +169,7 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
             if (stream === 'stdout') context.ui.publish('lsp-data', { ...process, data: Buffer.from(data).toString('base64') });
             else context.log.file('lsp').info(Buffer.from(data).toString('utf8').trimEnd());
           });
-          handle.onExit((code) => {
-            if (sessions.get(session) !== running) return;
-            sessions.delete(session);
-            // The SDK may deliver an exit synchronously, before the renderer receives the open reply.
-            info.exit = { code };
-            // Losing the stream leaves the process ID live until the node acknowledges its close.
-            if (code === undefined) void confirmDeath(session, running);
-            else running.release();
-            context.ui.publish('lsp-exit', { ...process, code });
-          });
+          handle.onExit(code => endRunning(running, code));
           if (stopping) { closeServer(running); throw new Error('语言服务已关闭'); }
           return info;
         })();
@@ -187,11 +190,7 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
         await running.handle.write(Buffer.from(data, 'base64'));
       } catch (error) {
         // A node refusal ends the process. Transport errors leave it eligible to reconnect.
-        if (sessions.get(session) === running && nodeRefusal(error)) {
-          sessions.delete(session);
-          void confirmDeath(session, running);
-          context.ui.publish('lsp-exit', { session, generation });
-        }
+        if (nodeRefusal(error)) endRunning(running);
         throw error;
       }
     }),

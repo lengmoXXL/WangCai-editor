@@ -15,9 +15,26 @@ const emptyMessage: Record<SearchMode, string> = {
 };
 
 type SearchRow = { key: string; title: string; detail?: string; depth?: number; target: Pick<FileClick, 'path' | 'line' | 'column'>; marks?: ReadonlyArray<number> };
-type SearchRequest = { machine: FileClick['machine']; path: string; args: string[] };
+type SearchRequest = { machine: FileClick['machine']; path: string; args: string[]; query?: string };
 type SearchResults<T> = { request: SearchRequest; rows: T[]; failed?: boolean };
 export const searchLocationKey = (file: FileClick) => JSON.stringify([fileKey(file), file.line, file.column]);
+
+function useDebouncedSearch<Row>(request: SearchRequest | undefined, load: (request: SearchRequest) => Promise<Row[]>, fail: (problem: Error) => void) {
+  const [result, setResult] = useState<SearchResults<Row>>();
+  const latest = useRef({ load, fail });
+  latest.current = { load, fail };
+  useEffect(() => {
+    if (request === undefined) return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      void latest.current.load(request)
+        .then((rows) => { if (alive) setResult({ request, rows }); })
+        .catch((problem: Error) => { if (alive) { setResult({ request, rows: [], failed: true }); latest.current.fail(problem); } });
+    }, 150);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [request]);
+  return result?.request === request ? result : undefined;
+}
 
 // Flags after a standalone -- go to rg.
 const rgQuery = (query: string) => {
@@ -47,8 +64,6 @@ export function Search({ context, services, visited, workspace, workspaceLoading
   const [query, setQuery] = useState('');
   // Opening the picker must keep the current file visible until a row is selected.
   const [chosen, setChosen] = useState<string>();
-  const [listing, setListing] = useState<SearchResults<string>>();
-  const [grep, setGrep] = useState<SearchResults<SearchHit>>();
   const [symbols, setSymbols] = useState<FileSymbol[]>();
   const [symbolsFailed, setSymbolsFailed] = useState(false);
   const list = useRef<HTMLDivElement>(null);
@@ -64,21 +79,11 @@ export function Search({ context, services, visited, workspace, workspaceLoading
     ? { machine, path: directory, args: flags } : undefined, [context, mode, workspaceLoading, scope, args]);
   const grepRequest = useMemo(() => mode === 'grep' && needle && !workspaceLoading
     ? { machine, path: directory, query: needle, args: flags } : undefined, [context, mode, workspaceLoading, scope, args, needle]);
-  const listed = listing?.request === fileRequest ? listing : undefined;
-  const grepped = grep?.request === grepRequest ? grep : undefined;
+  const failSearch = (problem: Error) => { context.log.error(problem.message); context.notify.error('搜索失败'); };
+  const listed = useDebouncedSearch<string>(fileRequest, request => context.ui.request<string[]>('find-files', request), failSearch);
+  const grepped = useDebouncedSearch<SearchHit>(grepRequest, request => context.ui.request<SearchHit[]>('grep', request), failSearch);
   const files = listed?.rows;
   const matches = grepped?.rows;
-  const failSearch = (problem: Error) => { context.log.error(problem.message); context.notify.error('搜索失败'); };
-  useEffect(() => {
-    if (fileRequest === undefined) return;
-    let alive = true;
-    const timer = setTimeout(() => {
-      void context.ui.request<string[]>('find-files', fileRequest)
-        .then((rows) => { if (alive) setListing({ request: fileRequest, rows }); })
-        .catch((problem: Error) => { if (alive) { setListing({ request: fileRequest, rows: [], failed: true }); failSearch(problem); } });
-    }, 150);
-    return () => { alive = false; clearTimeout(timer); };
-  }, [context, fileRequest]);
   useEffect(() => {
     if (mode !== 'symbols' || !visited) return;
     // A cross-file preview drops the visited file from the ones a server is kept for. Show it again before asking for its symbols.
@@ -92,16 +97,6 @@ export function Search({ context, services, visited, workspace, workspaceLoading
       .catch((problem: Error) => { if (alive) { setSymbols([]); setSymbolsFailed(true); failSearch(problem); } });
     return () => { alive = false; };
   }, [mode, services, visitedReady, peek, visited]);
-  useEffect(() => {
-    if (grepRequest === undefined) return;
-    let alive = true;
-    const timer = setTimeout(() => {
-      void context.ui.request<SearchHit[]>('grep', grepRequest)
-        .then((rows) => { if (alive) setGrep({ request: grepRequest, rows }); })
-        .catch((problem: Error) => { if (alive) { setGrep({ request: grepRequest, rows: [], failed: true }); failSearch(problem); } });
-    }, 150);
-    return () => { alive = false; clearTimeout(timer); };
-  }, [context, grepRequest]);
   const { rows, answered } = useMemo(() => {
     const capped = (answered: boolean, drawn: SearchRow[]) => ({ answered, rows: drawn.slice(0, rowLimit) });
     const prefix = directory.endsWith('/') ? directory : `${directory}/`;

@@ -19,7 +19,7 @@ export async function withCommandOutput<T>(connection: MachineConnection, progra
   read: (result: Pick<ExecResult, 'code' | 'stderr'>, chunks: AsyncIterable<Buffer>) => Promise<T>) {
   const run = async (tool: string, argv: string[]) => {
     const { code, stdout, stderr } = await connection.subprocess.exec(tool, argv, options);
-    if (code !== 0) throw new Error(Buffer.from(stderr).toString().trim() || `${tool} failed (${code})`);
+    if (code !== 0) throw new Error(Buffer.from(stderr).toString().trim() || `${tool} 失败（退出码 ${code}）`);
     return Buffer.from(stdout);
   };
   // Acquire the name first so an SDK timeout can kill the command without losing its cleanup path.

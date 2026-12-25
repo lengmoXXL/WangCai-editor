@@ -66,7 +66,9 @@ export const renumberLists = (canInsert: CanInsert) => EditorState.transactionFi
         const b = markdownPrefix(line.text);
         if (!a.marker && !b.marker) {
           // Removing the paragraph between two lists joins them, even without removing a newline.
-          if (!old.text.trim() === !line.text.trim()) return;
+          const oldBlank = !old.text.trim();
+          const newBlank = !line.text.trim();
+          if (oldBlank === newBlank) return;
         } else if (a.marker && b.marker && a.prefix === b.prefix && a.marker.digits === b.marker.digits &&
           a.marker.delimiter === b.marker.delimiter && a.marker.interrupts === b.marker.interrupts) return;
       } else if (!a.marker) {

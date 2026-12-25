@@ -73,18 +73,20 @@ function inlineTokens(root: Node, offset: number, captures: Map<number, string>)
       });
       return [{ name: node.type === 'image' ? 'Image' : 'Link', from, to, capture: wiki ? undefined : 'text.reference', children }];
     }
-    // An autolink inside a wiki span is part of what the preview draws itself.
-    if ((node.type === 'uri_autolink' || node.type === 'email_autolink') && inWiki(node)) return [];
-    if (node.type === 'uri_autolink' || node.type === 'email_autolink') return [{ name: 'Autolink', from, to, capture: 'text.uri', children: [
-      { name: 'LinkMark', from, to: from + 1 }, { name: 'URL', from: from + 1, to: to - 1 }, { name: 'LinkMark', from: to - 1, to },
-    ] }];
+    if (node.type === 'uri_autolink' || node.type === 'email_autolink') {
+      // An autolink inside a wiki span is part of what the preview draws itself.
+      if (inWiki(node)) return [];
+      return [{ name: 'Autolink', from, to, capture: 'text.uri', children: [
+        { name: 'LinkMark', from, to: from + 1 }, { name: 'URL', from: from + 1, to: to - 1 }, { name: 'LinkMark', from: to - 1, to },
+      ] }];
+    }
     return [];
   };
   return contentTokens(root, 0, text.length);
 }
 
 const blockNames: Record<string, string> = {
-  block_quote: 'Blockquote', document: 'Document',
+  block_quote: 'Blockquote', document: 'Document', inline: 'Inline',
   fenced_code_block_delimiter: 'CodeMark', indented_code_block: 'CodeBlock', info_string: 'CodeInfo',
   link_destination: 'URL', link_label: 'LinkLabel', link_reference_definition: 'LinkReference', list_item: 'ListItem',
   pipe_table_cell: 'TableCell', pipe_table_delimiter_row: 'TableDelimiter',
@@ -193,7 +195,7 @@ function blockTokens(source: string, root: Node, captures: Map<number, string>, 
         if (next < 0) children.push(prefix);
         else if (children[next].from >= prefix.to) children.splice(next, 0, prefix);
       }
-      const content = { name: blockNames[type] ?? 'Inline', from: after, to, capture: captures.get(node.id), children };
+      const content = { name: blockNames[type] ?? type, from: after, to, capture: captures.get(node.id), children };
       if (status === undefined) return [content];
       return [{ name: 'Task', from, to: after, children: [{ name: 'TaskMarker', from, to: after, capture: 'text.task' }] }, content];
     }

@@ -94,7 +94,6 @@ const applyTextEdits = (text: string, edits: TextEdit[]) => {
 // Completion is only useful while inserting; Vim's normal-mode keys stay with Vim.
 const completionInInsertMode: CompletionSource = (context) => !context.view || inserting(context.view) ? serverCompletionSource(context) : null;
 const whileInserting = (run: (view: EditorView) => boolean) => (view: EditorView) => inserting(view) && run(view);
-const startInsertCompletion = (view: EditorView) => inserting(view) && startCompletion(view);
 const navigateCompletion = (forward: boolean) => (view: EditorView) => {
   if (!inserting(view)) return false;
   return completionStatus(view.state) === 'active' ? moveCompletionSelection(forward)(view) : startCompletion(view);
@@ -104,7 +103,7 @@ const completionExtensions: Extension = [
   Prec.highest(keymap.of([
     ...completionKeymap.filter(binding => binding.key !== 'Ctrl-Space').map(binding => {
       if (!binding.run) return binding;
-      return { ...binding, run: binding.run === startCompletion ? startInsertCompletion : whileInserting(binding.run) };
+      return { ...binding, run: whileInserting(binding.run) };
     }),
     { key: 'Tab', run: whileInserting(acceptCompletion) },
     { key: 'Ctrl-n', run: navigateCompletion(true) },
@@ -227,6 +226,19 @@ class EditorWorkspace extends Workspace {
     return handled;
   }
 
+  private closeDocument(file: EditorFile) {
+    clearTimeout(file.closing);
+    const index = this.files.indexOf(file);
+    if (index >= 0) this.files.splice(index, 1);
+    this.client.didClose(file.uri);
+  }
+
+  closeRetained(uri: string) {
+    const file = this.files.find(file => file.uri === uri);
+    if (!file || file.views.size) return;
+    this.closeDocument(file);
+  }
+
   private alignView(view: EditorView, file: EditorFile) {
     const plugin = LSPPlugin.get(view);
     if (!plugin) return;
@@ -251,9 +263,7 @@ class EditorWorkspace extends Workspace {
     // A document kept open with no view is taken back only while it still says what the server was told. An edit the
     // server has not been sent closes it and opens the file again, as it would have been without the retention.
     if (existing && !existing.views.size && !view.state.doc.eq(existing.doc)) {
-      clearTimeout(existing.closing);
-      this.files.splice(this.files.indexOf(existing), 1);
-      this.client.didClose(uri);
+      this.closeDocument(existing);
     } else if (existing) {
       clearTimeout(existing.closing);
       existing.views.add(view);
@@ -280,10 +290,7 @@ class EditorWorkspace extends Workspace {
   closeFile(uri: string, view: EditorView) {
     const file = this.files.find(file => file.uri === uri);
     if (!file || !file.views.delete(view) || file.views.size) return;
-    const close = () => {
-      this.files.splice(this.files.indexOf(file), 1);
-      this.client.didClose(uri);
-    };
+    const close = () => this.closeDocument(file);
     if (!this.takesChanges) { close(); return; }
     // Only opening the file again cancels this, and it cancels the close before it adds its view.
     file.closing = setTimeout(close, documentRetention);
@@ -682,7 +689,7 @@ export class LanguageServices {
       if (signal?.aborted) finish();
     });
     const found = this.session(options);
-    if (!found || found.closed || signal?.aborted) return [];
+    if (!found || signal?.aborted) return [];
     const controller = new AbortController();
     const cancel = () => controller.abort();
     signal?.addEventListener('abort', cancel, { once: true });
@@ -765,7 +772,7 @@ export class LanguageServices {
 
   async applyCodeAction(options: OpenOptions, entry: CodeActionEntry) {
     const found = this.session(options);
-    if (!found || found.closed) throw new Error('语言服务已关闭');
+    if (!found) throw new Error('语言服务已关闭');
     let action = entry.action;
     if (!action.edit && action.data !== undefined) {
       const provider = found.client.serverCapabilities?.codeActionProvider as boolean | { resolveProvider?: boolean } | undefined;
@@ -808,7 +815,7 @@ export class LanguageServices {
       for (const [uri, list] of edits) {
         if (!list.length) continue;
         const workspaceFile = workspace.files.find(file => file.uri === uri);
-        if (workspaceFile && workspaceFile.views.size) {
+        if (workspaceFile?.views.size) {
           const changes = list.map((item) => {
             const from = mapping.mapPosition(uri, item.range.start);
             const to = mapping.mapPosition(uri, item.range.end);
@@ -816,11 +823,7 @@ export class LanguageServices {
           });
           workspace.updateFile(uri, { changes, userEvent: 'lsp-code-action' });
         } else {
-          if (workspaceFile) {
-            clearTimeout(workspaceFile.closing);
-            workspace.files = workspace.files.filter(file => file !== workspaceFile);
-            client.didClose(uri);
-          }
+          workspace.closeRetained(uri);
           const path = pathOf(uri);
           const result = await this.context.ui.request<ReadResult>('read', { machine, path });
           if (!('text' in result)) throw new Error('reason' in result ? result.reason : `无法读取 ${path}`);

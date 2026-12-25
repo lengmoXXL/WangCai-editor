@@ -2,12 +2,12 @@ import { posix } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { parseArgs } from 'node:util';
 import { TextDecoder } from '@kayahr/text-encoding';
-import type { Machine, MachineConnection } from '@lengmoxxl/sdk';
+import type { MachineConnection } from '@lengmoxxl/sdk';
 import type { MainContext } from '@lengmoxxl/sdk/channel';
-import type { SearchHit } from '../shared';
+import type { FileClick, SearchHit } from '../shared';
 import { locate, withCommandOutput, type machineAccess } from './machines';
 
-type SearchDirectory = { machine: Machine; path: string; args?: string[] };
+type SearchDirectory = { machine: FileClick['machine']; path: string; args?: string[] };
 type RgEvent = { type: string; data: {
   path?: { text?: string }; lines?: { text?: string }; line_number: number; submatches: { start: number }[];
 } };
@@ -180,7 +180,7 @@ export function listFiles(connection: MachineConnection, cwd: string, options: s
 }
 
 export function registerSearch(context: MainContext, { withConnection }: ReturnType<typeof machineAccess>) {
-  return [
+  const handlers = [
     context.ui.handle('find-files', ({ machine, path, args = [] }: SearchDirectory) =>
       withConnection(machine, async connection => {
         const { mode, end } = outputOptions(args, 'files');
@@ -195,4 +195,5 @@ export function registerSearch(context: MainContext, { withConnection }: ReturnT
           mode === 'json' ? searchHits(connection, path, chunks, encoding) : []);
       })),
   ];
+  return () => { for (const remove of handlers) remove(); };
 }

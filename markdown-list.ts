@@ -63,9 +63,9 @@ type Container = { levels: Level[]; paragraph: boolean; end?: RegExp };
 // for identifying siblings and the missing columns for parsing their contents.
 export function* listLines(lines: string[], offset = 0) {
   const quotes: Container[] = [];
-  const delimiter = lines[0].trimEnd();
-  const metadataEnd = !offset && (delimiter === '+++' || (delimiter === '---' && startsProperties(lines[1] ?? '')))
-    ? lines.findIndex((line, i) => i > 0 && line.trimEnd() === delimiter) : -1;
+  const metadataFence = lines[0].trimEnd();
+  const metadataEnd = !offset && (metadataFence === '+++' || (metadataFence === '---' && startsProperties(lines[1] ?? '')))
+    ? lines.findIndex((line, i) => i > 0 && line.trimEnd() === metadataFence) : -1;
   for (let i = 0; i < lines.length; i++) {
     const text = lines[i];
     const start = offset;

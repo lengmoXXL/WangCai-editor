@@ -245,9 +245,9 @@ async function parse({ id, text }: SyntaxDocument) {
   return markdownTree(text,
     (text, project) => read(grammar, text, project),
     (text, project) => read(inline, text, project),
-    async (name, text, offset) => {
+    async (name, source, offset) => {
       const nested = await embeddedGrammar(languages, name);
-      if (nested) return codeTree(nested, text, offset);
+      if (nested) return codeTree(nested, source, offset);
     });
 }
 
