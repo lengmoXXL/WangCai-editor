@@ -21,15 +21,18 @@ const firstLine = `const first = ${answerToken};`;
 const referencesTitle = '引用';
 const implementationsTitle = '实现';
 const jumpServer = (mode) => serverFor('typescript', ['node', join(__dirname, 'lsp-jump-server.cjs'), mode]);
+const featuresServer = serverFor('typescript', ['node', join(__dirname, 'lsp-features-server.cjs')]);
 // What the jump stub logged so far, which is nothing until the server has been told about a file.
 const logged = (home) => existsSync(join(home, 'lsp-events')) ? readFileSync(join(home, 'lsp-events'), 'utf8') : '';
 // A view is built a moment after the window says its server is open, so the server hears of its file a moment later.
 const openedOn = (home, name) => until(async () => logged(home).includes(`didOpen ${name}`));
 
 const definitionKeys = ['g', 'd'];
+const declarationKeys = ['g', 'D'];
 const implementationKeys = ['g', 'i'];
-const typeDefinitionKeys = ['g', 'D'];
+const typeDefinitionKeys = ['g', 'T'];
 const referencesKeys = ['g', 'r'];
+const codeActionKeys = ['g', 'a'];
 const jumpBackKey = 'Control+o';
 const jumpForwardKey = 'Control+i';
 const pickerKey = 'Control+f';
@@ -185,7 +188,8 @@ test('the right-click menu answers definitions, type definitions, and references
   const implementationEntry = '转到实现';
   const typeDefinitionEntry = '转到类型定义';
   const referencesEntry = '查找引用';
-  const languageMenu = [definitionEntry, implementationEntry, typeDefinitionEntry, referencesEntry];
+  const codeActionEntry = '代码操作';
+  const languageMenu = [definitionEntry, implementationEntry, typeDefinitionEntry, referencesEntry, codeActionEntry];
   await openMenu(subjectLine, squareToken);
   assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), languageMenu);
   // The class of a type annotation is a file of its own, which the jump opens at the class with the cursor in it.
@@ -292,6 +296,95 @@ test('the jump keys ask the server, walk back through where they were made, and 
   await pressOn(page, answerLine, answerToken, pickerKey);
   await searchPanel(page).waitFor();
   await dismissSearch(page);
+  assert.deepEqual(errors, []);
+}));
+
+test('gD asks the server for a declaration while gT asks for a type definition', { timeout: 120000 }, () => withWindow('wangcai-editor-declaration', featuresServer, async ({ home, page, errors }) => {
+  const firstLine = 'const target = value;';
+  const main = await openTs(home, page, `${firstLine}\nconst declaration = 1;\nconst type = 2;\n`, firstLine);
+  await pressOn(page, firstLine, 'value', ...declarationKeys);
+  await landedOn(page, main, 'const declaration = 1;');
+  await page.keyboard.press(jumpBackKey);
+  await landedOn(page, main, firstLine);
+  await pressOn(page, firstLine, 'value', ...typeDefinitionKeys);
+  await landedOn(page, main, 'const type = 2;');
+  await page.keyboard.press(jumpBackKey);
+  await landedOn(page, main, firstLine);
+  await pressOn(page, firstLine, 'value', ...implementationKeys);
+  await landedOn(page, main, 'const declaration = 1;');
+  const events = logged(home);
+  assert.match(events, /^declaration$/m);
+  assert.match(events, /^typeDefinition$/m);
+  assert.match(events, /^implementation$/m);
+  assert.deepEqual(errors, []);
+}));
+
+test('typing in insert mode completes names from the language server', { timeout: 120000 }, () => withWindow('wangcai-editor-completion', featuresServer, async ({ home, page, errors }) => {
+  const line = 'const result = ';
+  const main = await openTs(home, page, `${line}\n`, line);
+  await until(() => editorFocused(page));
+  await page.keyboard.press('A');
+  await page.keyboard.type('va');
+  const popup = shownPanel(page).locator('.cm-tooltip-autocomplete');
+  await popup.waitFor({ timeout: 15000 });
+  await popup.getByText('answerValue', { exact: true }).waitFor();
+  await page.keyboard.press('Enter');
+  await codeShowing(shownPanel(page), `${line}answerValue`).waitFor();
+  await page.keyboard.press('Escape');
+  await until(() => readFileSync(main, 'utf8').includes('const result = answerValue'));
+  assert.match(logged(home), /^completion /m);
+  assert.deepEqual(errors, []);
+}));
+
+test('typing a call parenthesis shows signature help', { timeout: 120000 }, () => withWindow('wangcai-editor-signature', featuresServer, async ({ home, page, errors }) => {
+  const line = 'const result = greet';
+  await openTs(home, page, `${line}\n`, line);
+  await diagnostics(shownPanel(page)).first().waitFor({ timeout: 60000 });
+  await until(() => editorFocused(page));
+  await page.keyboard.press('A');
+  await page.keyboard.type('(');
+  await codeShowing(shownPanel(page), 'const result = greet(').waitFor();
+  const tips = shownPanel(page).locator('.cm-tooltip');
+  await until(async () => (await tips.allInnerTexts()).some((text) => text.replace(/\s+/g, ' ').includes('greet(name: string, times: number): void')), { timeout: 15000 });
+  assert.match(logged(home), /^signatureHelp$/m);
+  await page.keyboard.press('Escape');
+  assert.deepEqual(errors, []);
+}));
+
+test('code actions list quick fixes and source actions, resolve, and apply edits', { timeout: 180000 }, () => withWindow('wangcai-editor-code-actions', featuresServer, async ({ home, page, errors }) => {
+  const line = 'const oldName = 1;';
+  const main = await openTs(home, page, `${line}\nconst other = 2;\n`, line);
+  await diagnostics(shownPanel(page)).first().waitFor({ timeout: 60000 });
+  const openPicker = async (text, token) => {
+    await pressOn(page, text, token, ...codeActionKeys);
+    const dialog = placeList(shownPanel(page), '代码操作');
+    await dialog.waitFor({ timeout: 15000 });
+    return dialog;
+  };
+  const pick = async (dialog, title) => {
+    await placeRows(dialog).filter({ hasText: title }).click();
+    await dialog.waitFor({ state: 'detached' });
+  };
+  const first = await openPicker(line, 'oldName');
+  assert.deepEqual((await placeRows(first).allInnerTexts()).map((text) => text.trim()), [
+    'Replace oldName with freshName', 'Insert resolved marker', 'Organize Imports', 'Fix all',
+  ]);
+  await pick(first, 'Replace oldName with freshName');
+  await codeShowing(shownPanel(page), 'const freshName = 1;').waitFor();
+  await until(() => readFileSync(main, 'utf8').includes('const freshName = 1;'));
+  const second = await openPicker('const freshName = 1;', 'freshName');
+  await pick(second, 'Insert resolved marker');
+  await codeShowing(shownPanel(page), '// resolved').waitFor();
+  await until(() => readFileSync(main, 'utf8').includes('// resolved'));
+  assert.match(logged(home), /^resolve /m);
+  assert.match(logged(home), /^command demo\.apply$/m);
+  const third = await openPicker('const freshName = 1;', 'freshName');
+  await pick(third, 'Organize Imports');
+  await codeShowing(shownPanel(page), 'import { answerValue } from "./answer";').waitFor();
+  await until(() => readFileSync(main, 'utf8').includes('import { answerValue } from "./answer";'));
+  const events = logged(home);
+  assert.match(events, /"only":\["source\.organizeImports","source\.fixAll"\]/);
+  assert.match(events, /demo diagnostic/);
   assert.deepEqual(errors, []);
 }));
 

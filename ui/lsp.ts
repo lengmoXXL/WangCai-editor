@@ -1,10 +1,12 @@
-import { LSPClient, LSPPlugin, Workspace, hoverTooltips, serverDiagnostics, type Transport, type WorkspaceFile } from '@codemirror/lsp-client';
-import { tooltips, type EditorView } from '@codemirror/view';
-import { Facet, type Extension } from '@codemirror/state';
+import { LSPClient, LSPPlugin, Workspace, hoverTooltips, serverCompletionSource, serverDiagnostics, signatureHelp, type Transport, type WorkspaceFile } from '@codemirror/lsp-client';
+import { acceptCompletion, autocompletion, closeCompletion, completionKeymap, completionStatus, moveCompletionSelection, startCompletion, type CompletionSource } from '@codemirror/autocomplete';
+import { EditorView, keymap, tooltips } from '@codemirror/view';
+import { Facet, Prec, type Extension } from '@codemirror/state';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
-import { fileKey, machineKey, type FileClick, type LspData, type LspExit, type LspProcess, type LspSession, type OpenOptions } from '../shared';
+import { fileKey, machineKey, type FileClick, type LspData, type LspExit, type LspProcess, type LspSession, type OpenOptions, type ReadResult } from '../shared';
 import { changesBetween } from './merge';
 import { languageOf } from './mode';
+import { inserting } from './view';
 
 export const serviceFor = (file: FileClick, workspace?: FileClick): OpenOptions | undefined => {
   const language = languageOf(file.path);
@@ -17,11 +19,128 @@ export const serviceFor = (file: FileClick, workspace?: FileClick): OpenOptions 
 const features = {
   documentSymbol: { method: 'textDocument/documentSymbol', capability: 'documentSymbolProvider' },
   definition: { method: 'textDocument/definition', capability: 'definitionProvider' },
+  declaration: { method: 'textDocument/declaration', capability: 'declarationProvider' },
   implementation: { method: 'textDocument/implementation', capability: 'implementationProvider' },
   typeDefinition: { method: 'textDocument/typeDefinition', capability: 'typeDefinitionProvider' },
   references: { method: 'textDocument/references', capability: 'referencesProvider' },
+  codeAction: { method: 'textDocument/codeAction', capability: 'codeActionProvider' },
 } as const;
-export type LocationFeature = Exclude<keyof typeof features, 'documentSymbol'>;
+export type LocationFeature = Exclude<keyof typeof features, 'documentSymbol' | 'codeAction'>;
+
+type LspDiagnostic = { range: Range } & Record<string, unknown>;
+type TextEdit = { range: Range; newText: string };
+type Command = { title: string; command: string; arguments?: unknown[] };
+type WorkspaceEdit = {
+  changes?: Record<string, TextEdit[]>;
+  documentChanges?: ({ textDocument: { uri: string; version?: number | null }; edits: TextEdit[] } | { kind: string; uri?: string; oldUri?: string; newUri?: string })[];
+};
+type LspCodeAction = {
+  title: string; kind?: string; isPreferred?: boolean; disabled?: { reason?: string };
+  edit?: WorkspaceEdit; command?: Command; data?: unknown;
+};
+export type CodeActionEntry = { title: string; kind?: string; action: LspCodeAction };
+
+const normalizeAction = (item: LspCodeAction | Command): LspCodeAction | undefined => {
+  if (!item || typeof item !== 'object' || typeof item.title !== 'string') return undefined;
+  if (typeof (item as Command).command === 'string') {
+    const command = item as Command;
+    return { title: command.title, command };
+  }
+  return item as LspCodeAction;
+};
+const comparePos = (a: LspPosition, b: LspPosition) => a.line - b.line || a.character - b.character;
+const rangesOverlap = (a: Range, b: Range) => comparePos(a.start, b.end) <= 0 && comparePos(b.start, a.end) <= 0;
+
+const lineData = (text: string) => {
+  const starts = [0], ends: number[] = [], endings: string[] = [];
+  for (let index = 0; index < text.length;) {
+    if (text[index] === '\r' && text[index + 1] === '\n') {
+      ends.push(index);
+      endings.push('\r\n');
+      index += 2;
+      starts.push(index);
+    } else if (text[index] === '\r' || text[index] === '\n') {
+      ends.push(index);
+      endings.push(text[index]);
+      index += 1;
+      starts.push(index);
+    } else index += 1;
+  }
+  ends.push(text.length);
+  return { starts, ends, endings };
+};
+
+const applyTextEdits = (text: string, edits: TextEdit[]) => {
+  const lines = lineData(text);
+  const column = (position: LspPosition) => {
+    const line = Math.min(Math.max(position.line, 0), lines.ends.length - 1);
+    return { line, offset: lines.starts[line] + Math.min(Math.max(position.character, 0), lines.ends[line] - lines.starts[line]) };
+  };
+  const changes = edits.map((edit, index) => {
+    const start = column(edit.range.start), end = column(edit.range.end);
+    const ending = lines.endings[start.line] ?? lines.endings[start.line - 1] ?? '\n';
+    return {
+      index,
+      from: Math.min(start.offset, end.offset),
+      to: Math.max(start.offset, end.offset),
+      text: edit.newText.replace(/\r\n?|\n/g, ending),
+    };
+  }).sort((a, b) => b.from - a.from || b.to - a.to || b.index - a.index);
+  let result = text;
+  for (const change of changes) result = result.slice(0, change.from) + change.text + result.slice(change.to);
+  return result;
+};
+
+// Completion is only useful while inserting; Vim's normal-mode keys stay with Vim.
+const completionInInsertMode: CompletionSource = (context) => !context.view || inserting(context.view) ? serverCompletionSource(context) : null;
+const whileInserting = (run: (view: EditorView) => boolean) => (view: EditorView) => inserting(view) && run(view);
+const startInsertCompletion = (view: EditorView) => inserting(view) && startCompletion(view);
+const navigateCompletion = (forward: boolean) => (view: EditorView) => {
+  if (!inserting(view)) return false;
+  return completionStatus(view.state) === 'active' ? moveCompletionSelection(forward)(view) : startCompletion(view);
+};
+const completionExtensions: Extension = [
+  autocompletion({ override: [completionInInsertMode], defaultKeymap: false }),
+  Prec.highest(keymap.of([
+    ...completionKeymap.filter(binding => binding.key !== 'Ctrl-Space').map(binding => {
+      if (!binding.run) return binding;
+      return { ...binding, run: binding.run === startCompletion ? startInsertCompletion : whileInserting(binding.run) };
+    }),
+    { key: 'Tab', run: whileInserting(acceptCompletion) },
+    { key: 'Ctrl-n', run: navigateCompletion(true) },
+    { key: 'Ctrl-p', run: navigateCompletion(false) },
+    { key: 'Ctrl-c', run: (view) => { closeCompletion(view); return false; } },
+    { key: 'Ctrl-[', run: (view) => { closeCompletion(view); return false; } },
+  ])),
+  EditorView.updateListener.of((update) => {
+    if (!completionStatus(update.state) || inserting(update.view)) return;
+    queueMicrotask(() => {
+      const view = update.view;
+      if (view.dom.isConnected && completionStatus(view.state) && !inserting(view)) closeCompletion(view);
+    });
+  }),
+];
+
+const codeActionCapabilities = {
+  clientCapabilities: {
+    textDocument: {
+      codeAction: {
+        codeActionLiteralSupport: {
+          codeActionKind: { valueSet: ['', 'quickfix', 'refactor', 'refactor.extract', 'refactor.inline', 'refactor.rewrite', 'source', 'source.organizeImports', 'source.fixAll'] },
+        },
+        dataSupport: true,
+        resolveSupport: { properties: ['edit', 'command'] },
+        isPreferredSupport: true,
+        disabledSupport: true,
+      },
+    },
+    workspace: {
+      applyEdit: true,
+      workspaceEdit: { documentChanges: true, failureHandling: 'abort' },
+      executeCommand: { dynamicRegistration: false },
+    },
+  },
+};
 
 export type Target = { path: string; line: number; column: number };
 
@@ -212,6 +331,8 @@ class Session {
   retired = false;
   private handlers = new Set<(message: string) => void>();
   private frames = new Frames();
+  private published = new Map<string, LspDiagnostic[]>();
+  applyEdit?: (edit: WorkspaceEdit) => Promise<void>;
 
   constructor(private context: UiContext, readonly info: LspSession, private changed: () => void) {
     const transport: Transport = {
@@ -227,7 +348,7 @@ class Session {
       // A hover answers with whatever the server sends, which can be wider than the page it hovers over: the window-wide
       // space tooltips default to would let it cover the panels beside this one, so the tooltip lives inside the editor and
       // keeps to its page, where the sheet caps its size and the editor clips what is left.
-      extensions: [diagnostics, hoverTooltips(), tooltips({
+      extensions: [diagnostics, completionExtensions, signatureHelp(), codeActionCapabilities, hoverTooltips(), tooltips({
         position: 'absolute',
         tooltipSpace: (view) => view.scrollDOM.getBoundingClientRect(),
       })],
@@ -236,6 +357,7 @@ class Session {
         // The collection also syncs edits to the server, so it stays for every language; one that turns its diagnostics
         // off drops the reports here.
         'textDocument/publishDiagnostics': (client, params) => {
+          this.published.set(params.uri, Array.isArray(params?.diagnostics) ? params.diagnostics : []);
           if (info.diagnostics === false) return true;
           return (client.workspace as EditorWorkspace).publishDiagnostics(params.uri, params.version,
             () => diagnostics.notificationHandlers!['textDocument/publishDiagnostics'](client, params));
@@ -295,7 +417,32 @@ class Session {
   }
 
   receive(data: string) {
-    for (const message of this.frames.push(unbase64(data))) for (const handler of this.handlers) handler(message);
+    for (const message of this.frames.push(unbase64(data))) {
+      let request: { id?: unknown; method?: string; params?: { edit?: WorkspaceEdit } } | undefined;
+      try { request = JSON.parse(message); } catch { /* not JSON: leave it to the client */ }
+      // The LSP client handles server notifications only and rejects server requests, so workspace/applyEdit is answered here.
+      if (request && request.id !== undefined && request.method === 'workspace/applyEdit') {
+        void this.answerApplyEdit(request.id, request.params?.edit ?? {});
+        continue;
+      }
+      for (const handler of this.handlers) handler(message);
+    }
+  }
+
+  private async answerApplyEdit(id: unknown, edit: WorkspaceEdit) {
+    let result: { applied: boolean; failureReason?: string };
+    try {
+      if (!this.applyEdit) throw new Error('没有正在执行的代码操作');
+      await this.applyEdit(edit);
+      result = { applied: true };
+    } catch (problem) {
+      result = { applied: false, failureReason: problem instanceof Error ? problem.message : String(problem) };
+    }
+    this.send(JSON.stringify({ jsonrpc: '2.0', id, result }));
+  }
+
+  diagnosticsFor(uri: string) {
+    return this.published.get(uri) ?? [];
   }
 
   stop(reason: string) {
@@ -318,9 +465,14 @@ class Session {
   }
 
   request<T>(feature: keyof typeof features, params: unknown, signal: AbortSignal) {
-    if (this.closed || signal.aborted) return Promise.resolve(undefined);
+    return this.call<T>(features[feature].method, params, signal);
+  }
+
+  call<T>(method: string, params: unknown, signal?: AbortSignal): Promise<T | undefined> {
+    if (this.closed || signal?.aborted) return Promise.resolve(undefined);
     this.client.sync();
-    const answer = this.client.request(features[feature].method, params) as Promise<T>;
+    const answer = this.client.request(method, params) as Promise<T>;
+    if (!signal) return answer;
     return new Promise<T | undefined>((resolve, reject) => {
       const cancel = () => {
         // The client creates the request in a microtask, so the cancellation follows it there.
@@ -350,11 +502,10 @@ const unnamed = (name: string) => name.startsWith('<') || name.startsWith('[') |
 const isTree = (item: ServerSymbol): item is TreeSymbol => 'selectionRange' in item;
 
 function outline(items: ServerSymbol[]): FileSymbol[] {
-  const atOrBefore = (a: LspPosition, b: LspPosition) => a.line < b.line || (a.line === b.line && a.character <= b.character);
   const covers = (outer: FlatSymbol, inner: FlatSymbol) => {
     const outerSpan = outer.location.range;
     const innerSpan = inner.location.range;
-    return atOrBefore(outerSpan.start, innerSpan.start) && atOrBefore(innerSpan.end, outerSpan.end);
+    return comparePos(outerSpan.start, innerSpan.start) <= 0 && comparePos(innerSpan.end, outerSpan.end) <= 0;
   };
   // Flat answers carry no hierarchy; container names and covering ranges give a best-effort grouping.
   const byName = new Map<string, FlatSymbol[]>();
@@ -567,6 +718,119 @@ export class LanguageServices {
         return { path: pathOf(uri), line: range.start.line + 1, column: range.start.character + 1 };
       });
     }, signal);
+  }
+
+  supports(options: OpenOptions, feature: keyof typeof features) {
+    return this.session(options)?.supports(feature) ?? false;
+  }
+
+  codeActions(options: OpenOptions, range: Range, signal?: AbortSignal): Promise<CodeActionEntry[]> {
+    return this.query(options, 'codeAction', async (found, requestSignal) => {
+      const uri = uriOf(options.path);
+      const diagnostics = found.diagnosticsFor(uri).filter(item => rangesOverlap(item.range, range));
+      const base = { textDocument: { uri }, range, context: { diagnostics, triggerKind: 1 } };
+      const provider = found.client.serverCapabilities?.codeActionProvider as boolean | { codeActionKinds?: string[] } | undefined;
+      const declared = provider && typeof provider === 'object' && Array.isArray(provider.codeActionKinds) ? provider.codeActionKinds : undefined;
+      const allows = (kind: string) => !declared || declared.length === 0
+        || declared.some(candidate => candidate === kind || candidate.startsWith(`${kind}.`) || kind.startsWith(`${candidate}.`));
+      const sourceKinds = ['source.organizeImports', 'source.fixAll'].filter(allows);
+      const sourceAnswer = sourceKinds.length
+        ? await found.request<unknown>('codeAction', { ...base, context: { ...base.context, only: sourceKinds } }, requestSignal).catch(() => undefined)
+        : undefined;
+      // The source request runs first: resolvable quick fixes returned by the generic request stay live on the server.
+      const baseAnswer = await found.request<unknown>('codeAction', base, requestSignal);
+      const parse = (answer: unknown, allowed?: string[]) => {
+        const list = Array.isArray(answer) ? answer : answer ? [answer] : [];
+        const parsed: CodeActionEntry[] = [];
+        for (const item of list as (LspCodeAction | Command)[]) {
+          const action = normalizeAction(item);
+          if (!action || action.disabled) continue;
+          if (allowed && !allowed.some(kind => action.kind === kind || action.kind?.startsWith(`${kind}.`))) continue;
+          parsed.push({ title: action.title, kind: action.kind, action });
+        }
+        return parsed;
+      };
+      const baseEntries = parse(baseAnswer);
+      const sourceEntries = parse(sourceAnswer, sourceKinds);
+      const seen = new Set(baseEntries.map(entry => `${entry.title}\0${entry.kind ?? ''}`));
+      const extra = sourceEntries.filter((entry) => {
+        const key = `${entry.title}\0${entry.kind ?? ''}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      return [...baseEntries, ...extra];
+    }, signal);
+  }
+
+  async applyCodeAction(options: OpenOptions, entry: CodeActionEntry) {
+    const found = this.session(options);
+    if (!found || found.closed) throw new Error('语言服务已关闭');
+    let action = entry.action;
+    if (!action.edit && action.data !== undefined) {
+      const provider = found.client.serverCapabilities?.codeActionProvider as boolean | { resolveProvider?: boolean } | undefined;
+      if (provider && typeof provider === 'object' && provider.resolveProvider) {
+        const resolved = await found.call<LspCodeAction>('codeAction/resolve', action);
+        if (resolved) action = resolved;
+      }
+    }
+    if (action.disabled) throw new Error(action.disabled.reason || '该代码操作不可用');
+    if (action.edit) await this.applyWorkspaceEdit(found, options.machine, action.edit);
+    if (action.command) await this.executeCommand(found, options.machine, action.command);
+  }
+
+  private async executeCommand(session: Session, machine: FileClick['machine'], command: Command) {
+    const provider = session.client.serverCapabilities?.executeCommandProvider as { commands?: string[] } | undefined;
+    if (!provider || (Array.isArray(provider.commands) && provider.commands.length && !provider.commands.includes(command.command))) return;
+    session.applyEdit = (edit) => this.applyWorkspaceEdit(session, machine, edit);
+    try {
+      await session.call('workspace/executeCommand', { command: command.command, arguments: command.arguments ?? [] });
+    } finally {
+      session.applyEdit = undefined;
+    }
+  }
+
+  private async applyWorkspaceEdit(session: Session, machine: FileClick['machine'], edit: WorkspaceEdit) {
+    const client = session.client;
+    const workspace = client.workspace as EditorWorkspace;
+    const edits = new Map<string, TextEdit[]>();
+    const add = (uri: string, list: TextEdit[]) => edits.set(uri, [...(edits.get(uri) ?? []), ...(list ?? [])]);
+    if (Array.isArray(edit.documentChanges) && edit.documentChanges.length) {
+      for (const change of edit.documentChanges) {
+        if (change && 'textDocument' in change) add(change.textDocument.uri, change.edits);
+        else throw new Error('暂不支持创建、重命名或删除文件的代码操作');
+      }
+    } else if (edit.changes) {
+      for (const [uri, list] of Object.entries(edit.changes)) add(uri, list);
+    }
+    if (!edits.size) return;
+    await client.withMapping(async (mapping) => {
+      for (const [uri, list] of edits) {
+        if (!list.length) continue;
+        const workspaceFile = workspace.files.find(file => file.uri === uri);
+        if (workspaceFile && workspaceFile.views.size) {
+          const changes = list.map((item) => {
+            const from = mapping.mapPosition(uri, item.range.start);
+            const to = mapping.mapPosition(uri, item.range.end);
+            return { from: Math.min(from, to), to: Math.max(from, to), insert: item.newText };
+          });
+          workspace.updateFile(uri, { changes, userEvent: 'lsp-code-action' });
+        } else {
+          if (workspaceFile) {
+            clearTimeout(workspaceFile.closing);
+            workspace.files = workspace.files.filter(file => file !== workspaceFile);
+            client.didClose(uri);
+          }
+          const path = pathOf(uri);
+          const result = await this.context.ui.request<ReadResult>('read', { machine, path });
+          if (!('text' in result)) throw new Error('reason' in result ? result.reason : `无法读取 ${path}`);
+          const bom = result.text.startsWith('\uFEFF') ? '\uFEFF' : '';
+          const raw = result.text.slice(bom.length);
+          const text = bom + applyTextEdits(raw, list);
+          await this.context.ui.request('write', { machine, path, text });
+        }
+      }
+    });
   }
 
   private describe(recorded: Session): ServiceStatus {

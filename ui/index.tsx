@@ -8,7 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useS
 import type { Theme, WorkspaceActive } from '@lengmoxxl/sdk';
 import { bindKeys } from '@lengmoxxl/sdk/keys';
 import type { TabRecord, UiContext } from '@lengmoxxl/sdk/channel';
-import { LanguageServices, serviceFor, type DisplayedFile, type LocationFeature, type LspPosition, type ServiceStatus, type Target } from './lsp';
+import { LanguageServices, serviceFor, type CodeActionEntry, type DisplayedFile, type LocationFeature, type LspPosition, type ServiceStatus, type Target } from './lsp';
 import { languageOf, modeFor, subscribeModes, trackModes } from './mode';
 import { markdownPreview } from './preview';
 import { editorTheme, trackTheme } from './theme';
@@ -86,16 +86,20 @@ type MountedPage = { navigate: Navigate; serviceFile?: DisplayedFile };
 const pages = new Map<History, MountedPage>();
 
 type LocationAction = { feature: LocationFeature; keys: string; label: string; title: string };
+type MenuEntry = { id: string; label: string; run: () => void };
+const codeActionKeys = 'ga';
 const locationActions: LocationAction[] = [
   { feature: 'definition', keys: 'gd', label: '转到定义', title: '定义' },
+  { feature: 'declaration', keys: 'gD', label: '转到声明', title: '声明' },
   { feature: 'implementation', keys: 'gi', label: '转到实现', title: '实现' },
-  { feature: 'typeDefinition', keys: 'gD', label: '转到类型定义', title: '类型定义' },
+  { feature: 'typeDefinition', keys: 'gT', label: '转到类型定义', title: '类型定义' },
   { feature: 'references', keys: 'gr', label: '查找引用', title: '引用' },
 ];
-const pageKeys = new Map<EditorView, { jump: (action: LocationAction) => void; write: () => void }>();
+const pageKeys = new Map<EditorView, { jump: (action: LocationAction) => void; codeAction: () => void; write: () => void }>();
 for (const action of locationActions) {
   mapVimAction(action.keys, `wangcai-${action.feature}`, view => pageKeys.get(view)?.jump(action));
 }
+mapVimAction(codeActionKeys, 'wangcai-codeAction', view => pageKeys.get(view)?.codeAction());
 Vim.defineEx('write', 'w', (cm) => {
   const view = viewOf(cm);
   if (view) pageKeys.get(view)?.write();
@@ -149,8 +153,10 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
   const dragged = useRef({ at: 0, width: 0 });
   const control = useRef<EditorView>(undefined);
   const pendingJump = useRef<{ question: string; controller: AbortController }>(undefined);
-  const [menu, setMenu] = useState<{ x: number; y: number; entries: LocationAction[]; at: LspPosition }>();
+  const pendingActions = useRef<AbortController>(undefined);
+  const [menu, setMenu] = useState<{ x: number; y: number; entries: MenuEntry[] }>();
   const [places, setPlaces] = useState<{ title: string; targets: Target[]; departure: HistoryEntry }>();
+  const [actions, setActions] = useState<CodeActionEntry[]>();
   const placePaths = useMemo(() => {
     const byName = new Map<string, string>();
     for (const { path } of places?.targets ?? []) {
@@ -208,6 +214,43 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
       if (pendingJump.current === request) pendingJump.current = undefined;
     }
   };
+  const currentRange = () => {
+    const view = control.current!;
+    const at = (position: number) => {
+      const line = view.state.doc.lineAt(position);
+      return { line: line.number - 1, character: position - line.from };
+    };
+    const selection = view.state.selection.main;
+    return { start: at(selection.from), end: at(selection.to) };
+  };
+  const applyAction = async (entry: CodeActionEntry) => {
+    if (!options || !services) return;
+    try {
+      await services.applyCodeAction(options, entry);
+    } catch (problem) {
+      context.notify.error(`执行代码操作失败\n${problem instanceof Error ? problem.message : String(problem)}`);
+    }
+  };
+  const openActions = async () => {
+    const view = control.current;
+    if (!view || !options || !services) return;
+    pendingActions.current?.abort();
+    const controller = new AbortController();
+    pendingActions.current = controller;
+    try {
+      const found = await services.codeActions(options, currentRange(), controller.signal);
+      if (controller.signal.aborted || control.current !== view) return;
+      pendingActions.current = undefined;
+      if (!services.supports(options, 'codeAction')) return;
+      if (!found.length) { context.notify.info('没有可用的代码操作'); return; }
+      if (found.length === 1) { await applyAction(found[0]); return; }
+      setActions(found);
+    } catch (problem) {
+      if (!controller.signal.aborted) context.notify.error(`获取代码操作失败\n${problem instanceof Error ? problem.message : String(problem)}`);
+    } finally {
+      if (pendingActions.current === controller) pendingActions.current = undefined;
+    }
+  };
   useEffect(() => {
     const colours = new Compartment();
     opened.takeChanges();
@@ -228,6 +271,8 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
                 pendingJump.current?.controller.abort();
                 pendingJump.current = undefined;
               }
+              pendingActions.current?.abort();
+              pendingActions.current = undefined;
               Object.assign(shown.current, cursorPosition(update.state));
             }
             for (const tr of update.transactions) if (tr.docChanged && !tr.annotation(bufferUpdate)) opened.edit(tr);
@@ -242,6 +287,7 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
     // Register Vim actions when the view is built so they work on its first keystroke.
     pageKeys.set(view, {
       jump: (act) => void goAt(act, lspPosition(view)),
+      codeAction: () => void openActions(),
       write: () => {
         const { buffer } = opened;
         if (buffer.dirty && (buffer.writeFailed || buffer.error)) void buffer.flush();
@@ -254,6 +300,8 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
     return () => {
       pendingJump.current?.controller.abort();
       pendingJump.current = undefined;
+      pendingActions.current?.abort();
+      pendingActions.current = undefined;
       pageKeys.delete(view); offTheme();
       view.scrollDOM.removeEventListener('scroll', scrolled);
       view.destroy();
@@ -299,12 +347,18 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
       const at = view?.posAtCoords({ x: event.clientX, y: event.clientY }) ?? null;
       // The gutter, the empty space below the text, and the spacing between words are not places to ask about.
       if (!view || !session || at === null || !view.state.sliceDoc(at, at + 1).trim()) return;
-      const entries = locationActions.filter(action => session.supports(action.feature));
-      if (!entries.length) return;
+      const available = locationActions.filter(action => session.supports(action.feature));
+      const codeActions = session.supports('codeAction');
+      if (!available.length && !codeActions) return;
       event.preventDefault();
       // Every entry asks the server about the cursor, so it goes where the click landed.
       view.dispatch({ selection: { anchor: at } });
-      setMenu({ x: event.clientX, y: event.clientY, entries, at: lspPosition(view) });
+      const position = lspPosition(view);
+      const entries: MenuEntry[] = [
+        ...available.map(action => ({ id: action.feature, label: action.label, run: () => void goAt(action, position) })),
+        ...(codeActions ? [{ id: 'codeAction', label: '代码操作', run: () => void openActions() }] : []),
+      ];
+      setMenu({ x: event.clientX, y: event.clientY, entries });
     };
     host.addEventListener('contextmenu', openMenu);
     return () => host.removeEventListener('contextmenu', openMenu);
@@ -316,6 +370,7 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
   const closePanels = () => {
     setMenu(undefined);
     setPlaces(undefined);
+    setActions(undefined);
     const cm = control.current && getCM(control.current);
     // A server reply can move focus halfway through a Vim command.
     if (cm?.state.vim?.inputState.keyBuffer.length) Vim.handleKey(cm, '<Esc>', 'user');
@@ -405,11 +460,20 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
         }} />}
     </div>
     {menu && <Overlay className="code-menu" role="menu" label="语言服务" at={{ left: menu.x, top: menu.y }} onClose={closePanels}>
-      {menu.entries.map(action => <button key={action.feature} role="menuitem"
+      {menu.entries.map(entry => <button key={entry.id} role="menuitem"
         onClick={() => {
           closePanels();
-          void goAt(action, menu.at);
-        }}>{action.label}</button>)}
+          entry.run();
+        }}>{entry.label}</button>)}
+    </Overlay>}
+    {actions && <Overlay className="lsp-places" role="dialog" label="代码操作" onClose={closePanels}>
+      {actions.map((entry, index) => <button key={`${entry.title}:${index}`} className="lsp-place" title={entry.kind}
+        onClick={() => {
+          closePanels();
+          void applyAction(entry);
+        }}>
+        <span className="lsp-place-file">{entry.title}</span>
+      </button>)}
     </Overlay>}
     {places && <Overlay className="lsp-places" role="dialog" label={places.title} onClose={closePanels}>
       {places.targets.map((target) => {
