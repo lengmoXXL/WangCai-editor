@@ -80,6 +80,110 @@ test('a git:// comparison opens a read-only diff with both sides, vim motions an
   assert.deepEqual(errors, []);
 }));
 
+test('the split divider drags and both sides scroll from the bottom bar', { timeout: 120000 }, () => withWindow('wangcai-editor-diff-split', lists, async ({ home, page, errors }) => {
+  const filler = Array.from({ length: 80 }, (_, index) => `const line${index} = ${index};`).join('\n');
+  const before = `const long = '${'a'.repeat(600)} old';\n${filler}\n`;
+  const after = `const long = '${'a'.repeat(600)} new';\n${filler}\n`;
+  const file = repoWithChange(home, before, after);
+  await openEditorWorkspace(page);
+  await clickFile(page, { type: 'file', machine, path: `git://${file}@:index~:worktree` });
+  await page.locator(diffHost).waitFor();
+  await forceReading(page, '双栏');
+  const divider = page.locator('.diff-split-divider');
+  await divider.waitFor();
+  const editors = page.locator(`${diffHost} .cm-mergeViewEditors`);
+  const left = page.locator(`${diffHost} .cm-mergeViewEditor`).first();
+  const width = async () => (await left.boundingBox()).width;
+  const area = await editors.boundingBox();
+  const initial = await width();
+  const handle = await divider.boundingBox();
+  const y = handle.y + Math.min(handle.height / 2, 40);
+  // Hovering across the divider without pressing a button must not move it.
+  await page.mouse.move(handle.x + handle.width / 2, y);
+  await page.mouse.move(area.x + area.width * 0.4, y, { steps: 5 });
+  await page.waitForTimeout(100);
+  assert.ok(Math.abs((await width()) - initial) < 1);
+  // Keyboard adjustments move the divider and update its ARIA value.
+  assert.equal(await divider.getAttribute('role'), 'separator');
+  assert.equal(await divider.getAttribute('aria-valuemin'), '15');
+  assert.equal(await divider.getAttribute('aria-valuemax'), '85');
+  await divider.focus();
+  await page.keyboard.press('ArrowRight');
+  await until(async () => (await width()) > initial);
+  assert.equal(await divider.getAttribute('aria-valuenow'), '52');
+  // Dragging sets the split and persists it.
+  const dragged = await divider.boundingBox();
+  await page.mouse.move(dragged.x + dragged.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(area.x + area.width * 0.7, y, { steps: 5 });
+  await page.mouse.up();
+  await until(async () => Math.abs((await width()) - area.width * 0.7) < 20);
+  assert.ok(Number(await page.evaluate(() => localStorage.getItem('editor-diff-split'))) > 0.6);
+
+  const bar = page.locator('.diff-scrollbar');
+  assert.equal(await bar.evaluate(el => el.classList.contains('visible')), false);
+  await page.getByRole('button', { name: '差异设置' }).click();
+  await page.locator('.code-menu button').filter({ hasText: '长行折行' }).click();
+  await page.keyboard.press('Escape');
+  await until(() => bar.evaluate(el => el.classList.contains('visible')));
+  assert.equal(await bar.getAttribute('role'), 'scrollbar');
+  assert.equal(await bar.getAttribute('aria-label'), '差异横向滚动');
+  const hostBox = await page.locator(diffHost).boundingBox();
+  const barBox = await bar.boundingBox();
+  assert.ok(Math.abs((barBox.y + barBox.height) - (hostBox.y + hostBox.height)) < 2);
+  const paneA = page.locator(`${diffHost} .cm-merge-a .cm-scroller`);
+  const paneB = page.locator(`${diffHost} .cm-merge-b .cm-scroller`);
+  await until(() => paneA.evaluate(el => el.scrollWidth > el.clientWidth + 50));
+  await bar.evaluate(el => { el.scrollLeft = 150; });
+  await until(async () => {
+    const a = await paneA.evaluate(el => el.scrollLeft);
+    const b = await paneB.evaluate(el => el.scrollLeft);
+    return a > 50 && b > 50 && Math.abs(a - b) < 2;
+  });
+  // Scrolling a pane updates the bottom bar and the other pane.
+  await paneA.evaluate(el => { el.scrollLeft = 40; });
+  await until(async () => {
+    const barLeft = await bar.evaluate(el => el.scrollLeft);
+    const b = await paneB.evaluate(el => el.scrollLeft);
+    return Math.abs(barLeft - 40) < 2 && Math.abs(b - 40) < 2;
+  });
+  // Keyboard navigation on the bar scrolls both panes and tracks aria-valuenow.
+  await bar.focus();
+  await page.keyboard.press('End');
+  await until(async () => {
+    const right = await paneB.evaluate(el => el.scrollLeft);
+    const now = Number(await bar.getAttribute('aria-valuenow'));
+    return right > 100 && Math.abs(now - right) < 2;
+  });
+  const maxA = await paneA.evaluate(el => el.scrollWidth - el.clientWidth);
+  const maxB = await paneB.evaluate(el => el.scrollWidth - el.clientWidth);
+  assert.ok(maxA < maxB, 'the wider left pane needs less horizontal scroll');
+  await until(async () => Math.abs((await paneA.evaluate(el => el.scrollLeft)) - maxA) < 2);
+  await page.keyboard.press('Home');
+  await until(async () => await paneA.evaluate(el => el.scrollLeft) === 0 && await paneB.evaluate(el => el.scrollLeft) === 0);
+
+  // Turning wrapping back on hides the bar and clears horizontal scroll.
+  await page.getByRole('button', { name: '差异设置' }).click();
+  await page.locator('.code-menu button').filter({ hasText: '长行折行' }).click();
+  await page.keyboard.press('Escape');
+  await until(() => bar.evaluate(el => !el.classList.contains('visible')));
+  await until(async () => await paneA.evaluate(el => el.scrollLeft) === 0 && await paneB.evaluate(el => el.scrollLeft) === 0);
+
+  // Switching to the inline view removes the split controls and keeps the vertical position.
+  const mergeView = page.locator(`${diffHost} .cm-mergeView`);
+  await mergeView.evaluate(el => { el.scrollTop = 300; });
+  await until(async () => (await mergeView.evaluate(el => el.scrollTop)) > 200);
+  await forceReading(page, '单栏');
+  await until(() => page.locator(`${diffHost} .diff-split-area`).count().then(count => count === 0));
+  assert.equal(await page.locator(`${diffHost} .diff-scrollbar`).count(), 0);
+  assert.equal(await page.locator(`${diffHost}.split`).count(), 0);
+  await until(async () => (await page.locator(`${diffHost} > .cm-editor .cm-scroller`).evaluate(el => el.scrollTop)) > 200);
+  await forceReading(page, '双栏');
+  await divider.waitFor();
+  await until(async () => (await page.locator(`${diffHost} .cm-mergeView`).evaluate(el => el.scrollTop)) > 200);
+  assert.deepEqual(errors, []);
+}));
+
 test('identical CR-delimited files stay unchanged when switching diff layouts', { timeout: 120000 }, () => withWindow('wangcai-editor-diff-cr', lists, async ({ home, page, errors }) => {
   const content = 'first\rmiddle\rlast';
   const file = repoWithChange(home, content, content);

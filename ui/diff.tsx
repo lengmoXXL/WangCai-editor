@@ -43,12 +43,19 @@ const layoutDefaults: DiffLayout = { reading: 'auto', wrap: true };
 const readLayout = (): DiffLayout => {
   try { return { ...layoutDefaults, ...JSON.parse(localStorage.getItem(layoutKey) ?? '{}') }; } catch { return layoutDefaults; }
 };
+const splitKey = 'editor-diff-split';
+const splitMin = 0.15, splitMax = 0.85;
+const readSplit = () => {
+  const kept = Number(localStorage.getItem(splitKey));
+  return kept >= splitMin && kept <= splitMax ? kept : 0.5;
+};
 
 type Jump = { next: () => void; previous: () => void; focus: () => void };
 type Held = {
   view: () => EditorView; write: (oldText: string, newText: string) => void; count: () => number;
   rewrap: (on: boolean) => void;
   place: (entry: HistoryEntry) => void;
+  fit: () => void;
 };
 
 function DiffSurface({ context, diff, uri, reading, wrap, jumps, blocks, openFile, entry, navigate }: {
@@ -95,6 +102,8 @@ function DiffSurface({ context, diff, uri, reading, wrap, jumps, blocks, openFil
     ];
     let scroller: HTMLElement, views: EditorView[], count: () => number,
       write: (oldText: string, newText: string) => void, destroy: () => void;
+    let fit = () => {};
+    let release = () => {};
     if (unified) {
       const view = new EditorView({
         state: EditorState.create({ doc: diff.newText, extensions: [...extensions(paths[0]), unifiedMergeView({ original: diff.oldText, mergeControls: false, gutter: false, diffConfig })] }),
@@ -110,11 +119,35 @@ function DiffSurface({ context, diff, uri, reading, wrap, jumps, blocks, openFil
       };
       destroy = () => view.destroy();
     } else {
+      host.classList.add('split');
+      const splitArea = document.createElement('div');
+      splitArea.className = 'diff-split-area';
+      host.appendChild(splitArea);
       const view = new MergeView({
         a: { doc: diff.oldText, extensions: extensions(paths[0]) },
         b: { doc: diff.newText, extensions: extensions(paths[1]) },
-        parent: host, gutter: false, diffConfig,
+        parent: splitArea, gutter: false, diffConfig,
       });
+      const divider = document.createElement('div');
+      divider.className = 'diff-split-divider';
+      divider.setAttribute('role', 'separator');
+      divider.setAttribute('aria-label', '调整差异左右栏宽度');
+      divider.setAttribute('aria-orientation', 'vertical');
+      divider.setAttribute('aria-valuemin', String(Math.round(splitMin * 100)));
+      divider.setAttribute('aria-valuemax', String(Math.round(splitMax * 100)));
+      divider.tabIndex = 0;
+      splitArea.appendChild(divider);
+      const bar = document.createElement('div');
+      bar.className = 'diff-scrollbar';
+      bar.setAttribute('role', 'scrollbar');
+      bar.setAttribute('aria-label', '差异横向滚动');
+      bar.setAttribute('aria-orientation', 'horizontal');
+      bar.setAttribute('aria-valuemin', '0');
+      bar.tabIndex = 0;
+      const spacer = document.createElement('div');
+      spacer.className = 'diff-scrollbar-spacer';
+      bar.appendChild(spacer);
+      host.appendChild(bar);
       scroller = view.dom; views = [view.a, view.b];
       count = () => view.chunks.length;
       write = (oldText, newText) => {
@@ -124,6 +157,155 @@ function DiffSurface({ context, diff, uri, reading, wrap, jumps, blocks, openFil
         if (after !== newText) view.b.dispatch({ changes: changesBetween(after, newText) });
       };
       destroy = () => view.destroy();
+
+      const editors = view.dom.querySelector<HTMLElement>('.cm-mergeViewEditors')!;
+      const panes = views.map(item => item.scrollDOM);
+      let ratio = readSplit();
+      let frame = 0;
+      let dragging = false;
+      let pointer: number | undefined;
+      const applyRatio = () => {
+        host.style.setProperty('--diff-split', `${ratio * 100}%`);
+        divider.style.left = `${view.dom.clientWidth * ratio}px`;
+        divider.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
+      };
+      // Remembers a programmatic scroll target so its own echo event does not bounce back; a target that cannot
+      // move (clamped or hidden) never echoes, so measure clears those entries too.
+      const expected = new WeakMap<HTMLElement, number>();
+      const scrollTo = (target: HTMLElement, left: number) => {
+        const max = Math.max(0, target.scrollWidth - target.clientWidth);
+        const next = Math.min(Math.max(0, left), max);
+        if (Math.abs(target.scrollLeft - next) < 0.5) return;
+        expected.set(target, next);
+        target.scrollLeft = next;
+      };
+      const follow = (source: HTMLElement) => {
+        const pending = expected.get(source);
+        if (pending !== undefined) {
+          expected.delete(source);
+          if (Math.abs(source.scrollLeft - pending) < 1) return;
+        }
+        const left = source.scrollLeft;
+        if (source !== bar) scrollTo(bar, left);
+        for (const pane of panes) if (pane !== source) scrollTo(pane, left);
+        bar.setAttribute('aria-valuenow', String(Math.round(bar.scrollLeft)));
+      };
+      const measure = () => {
+        frame = 0;
+        applyRatio();
+        const overflow = Math.max(0, ...panes.map(pane => pane.scrollWidth - pane.clientWidth));
+        bar.setAttribute('aria-valuemax', String(Math.ceil(overflow)));
+        bar.classList.toggle('visible', overflow > 1);
+        if (overflow <= 1) {
+          // Without horizontal overflow both panes and the bar sit at the start.
+          spacer.style.width = '0px';
+          for (const target of [bar, ...panes]) scrollTo(target, 0);
+          for (const target of [bar, ...panes]) expected.delete(target);
+          bar.setAttribute('aria-valuenow', '0');
+          return;
+        }
+        const kept = Math.min(bar.scrollLeft, overflow);
+        // The bar scrolls over its own viewport plus the overflow, matching the widest pane's range.
+        spacer.style.width = `${splitArea.clientWidth + overflow}px`;
+        scrollTo(bar, kept);
+        for (const pane of panes) scrollTo(pane, kept);
+        bar.setAttribute('aria-valuenow', String(Math.round(bar.scrollLeft)));
+      };
+      const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
+      fit = schedule;
+
+      const move = (event: PointerEvent) => {
+        if (!dragging || event.pointerId !== pointer) return;
+        const rect = editors.getBoundingClientRect();
+        if (!rect.width) return;
+        ratio = Math.min(splitMax, Math.max(splitMin, (event.clientX - rect.left) / rect.width));
+        applyRatio();
+        schedule();
+      };
+      const endDrag = (event: PointerEvent) => {
+        if (!dragging || event.pointerId !== pointer) return;
+        dragging = false;
+        pointer = undefined;
+        host.classList.remove('dragging');
+        if (divider.hasPointerCapture(event.pointerId)) divider.releasePointerCapture(event.pointerId);
+        localStorage.setItem(splitKey, String(ratio));
+        schedule();
+      };
+      const onPointerDown = (event: PointerEvent) => {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        dragging = true;
+        pointer = event.pointerId;
+        host.classList.add('dragging');
+        divider.setPointerCapture(event.pointerId);
+        move(event);
+      };
+      const onKeyDown = (event: KeyboardEvent) => {
+        const step = event.shiftKey ? 0.1 : 0.02;
+        let next = ratio;
+        if (event.key === 'ArrowLeft') next -= step;
+        else if (event.key === 'ArrowRight') next += step;
+        else if (event.key === 'Home') next = splitMin;
+        else if (event.key === 'End') next = splitMax;
+        else return;
+        event.preventDefault();
+        ratio = Math.min(splitMax, Math.max(splitMin, next));
+        applyRatio();
+        schedule();
+        localStorage.setItem(splitKey, String(ratio));
+      };
+      const onBarKey = (event: KeyboardEvent) => {
+        const page = bar.clientWidth;
+        const step = event.shiftKey ? 200 : 40;
+        let left = bar.scrollLeft;
+        if (event.key === 'ArrowLeft') left -= step;
+        else if (event.key === 'ArrowRight') left += step;
+        else if (event.key === 'PageUp') left -= page;
+        else if (event.key === 'PageDown') left += page;
+        else if (event.key === 'Home') left = 0;
+        else if (event.key === 'End') left = Math.max(0, bar.scrollWidth - bar.clientWidth);
+        else return;
+        event.preventDefault();
+        scrollTo(bar, left);
+        const next = bar.scrollLeft;
+        for (const pane of panes) scrollTo(pane, next);
+        bar.setAttribute('aria-valuenow', String(Math.round(next)));
+      };
+      const onPaneScroll = (event: Event) => follow(event.currentTarget as HTMLElement);
+      const onBarScroll = () => follow(bar);
+      divider.addEventListener('pointerdown', onPointerDown);
+      divider.addEventListener('pointermove', move);
+      divider.addEventListener('pointerup', endDrag);
+      divider.addEventListener('pointercancel', endDrag);
+      divider.addEventListener('lostpointercapture', endDrag);
+      divider.addEventListener('keydown', onKeyDown);
+      for (const pane of panes) pane.addEventListener('scroll', onPaneScroll, { passive: true });
+      bar.addEventListener('scroll', onBarScroll, { passive: true });
+      bar.addEventListener('keydown', onBarKey);
+      const observer = new ResizeObserver(schedule);
+      observer.observe(splitArea); observer.observe(editors); observer.observe(view.dom);
+      for (const item of views) { observer.observe(item.scrollDOM); observer.observe(item.contentDOM); }
+      applyRatio();
+      schedule();
+      release = () => {
+        if (frame) cancelAnimationFrame(frame);
+        frame = 0;
+        observer.disconnect();
+        divider.removeEventListener('pointerdown', onPointerDown);
+        divider.removeEventListener('pointermove', move);
+        divider.removeEventListener('pointerup', endDrag);
+        divider.removeEventListener('pointercancel', endDrag);
+        divider.removeEventListener('lostpointercapture', endDrag);
+        divider.removeEventListener('keydown', onKeyDown);
+        for (const pane of panes) pane.removeEventListener('scroll', onPaneScroll);
+        bar.removeEventListener('scroll', onBarScroll);
+        bar.removeEventListener('keydown', onBarKey);
+        host.classList.remove('dragging');
+        host.style.removeProperty('--diff-split');
+        splitArea.remove();
+        bar.remove();
+        host.classList.remove('split');
+      };
     }
     active = views[views.length - 1];
     for (const view of views) {
@@ -169,9 +351,11 @@ function DiffSurface({ context, diff, uri, reading, wrap, jumps, blocks, openFil
       const wrapped = wrapping.get(views[0].state) === EditorView.lineWrapping;
       if (on === wrapped) return;
       for (const view of views) view.dispatch({ effects: wrapping.reconfigure(on ? EditorView.lineWrapping : []) });
+      fit();
     };
     const offTheme = context.global.subscribe<Theme>('theme', (next) => {
       views.forEach((view, i) => view.dispatch({ effects: colours.reconfigure(editorTheme(context.host.config, paths[i], next)) }));
+      fit();
     });
     scroller.scrollTop = keptScroll.current;
     const page = pageOf(host);
@@ -215,12 +399,13 @@ function DiffSurface({ context, diff, uri, reading, wrap, jumps, blocks, openFil
       if (windowPending && (key === 'h' || key === 'l')) { windowPending = false; switchSide(key === 'h' ? 'a' : 'b'); take(); }
     };
     window.addEventListener('keydown', onKey, true);
-    held.current = { view: () => active, write, count, rewrap, place };
+    held.current = { view: () => active, write, count, rewrap, place, fit };
     if (openFile) for (const view of views) diffOpen.set(view, () => openFile(cursorPosition(view.state)));
     return () => {
       cancelPlacement?.();
       keptScroll.current = scroller.scrollTop;
       jumps.current = undefined;
+      release();
       for (const view of views) diffOpen.delete(view);
       host.removeEventListener('focusout', leaveInsert); scroller.removeEventListener('scroll', onScroll);
       window.removeEventListener('keydown', onKey, true); clearTimeout(windowTimer);
@@ -238,6 +423,7 @@ function DiffSurface({ context, diff, uri, reading, wrap, jumps, blocks, openFil
     const pos = cursorOffset(view.state.doc, at.line, at.column);
     if (view.state.selection.main.head !== pos) view.dispatch({ selection: { anchor: pos } });
     blocks(pane.count());
+    pane.fit();
   }, [diff]);
 
   useEffect(() => { held.current?.rewrap(wrap); }, [wrap]);
