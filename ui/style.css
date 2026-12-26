@@ -174,6 +174,28 @@ a.cm-md-link { cursor: pointer; }
 .editor-lsp-name { color: var(--wc-foreground); }
 .editor-lsp-detail span { overflow-wrap: anywhere; }
 .cm-tooltip { max-width: 100%; max-height: 100%; overflow: auto; overflow-wrap: anywhere; }
+/* The hover documentation card: the signature reads as its heading, with the body set at a comfortable reading measure. */
+.cm-tooltip.cm-tooltip-hover:has(.cm-lsp-hover-tooltip) {
+  max-width: min(620px, 100%); color: var(--wc-foreground);
+  background: var(--wc-surface); border: 1px solid var(--wc-border); border-radius: 8px; box-shadow: 0 12px 32px #00000073;
+  font-size: 12.5px; line-height: 1.65;
+}
+.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip { padding: 12px 14px; }
+.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip pre { white-space: pre-wrap; }
+.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip pre:first-child { margin: 0 0 9px; padding: 0; font-weight: 700; }
+.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip pre:not(:first-child) { margin: 8px 0; padding: 8px 10px; border-radius: 4px; background: var(--wc-overlay); }
+.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip hr { margin: 9px 0; border: 0; border-top: 1px solid var(--wc-border); }
+.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip p { margin: 6px 0; }
+.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip ul,
+.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip ol { margin: 6px 0; padding-left: 1.5em; }
+.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip li { margin: 3px 0; }
+.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip li::marker { color: var(--wc-accent); }
+.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip a { color: var(--wc-cyan); text-decoration: none; }
+.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip a:hover { text-decoration: underline; }
+.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip :not(pre) > code { padding: 1px 4px; border-radius: 3px; background: var(--wc-overlay); font-size: .95em; }
+.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip h1, .cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip h2,
+.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip h3, .cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip h4,
+.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip h5, .cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip h6 { margin: 8px 0 4px; font-size: 1em; font-weight: 700; }
 .editor-lsp-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--wc-muted); }
 .editor-lsp.open .editor-lsp-dot { background: var(--wc-accent); }
 .editor-lsp.closed .editor-lsp-dot, .editor-lsp.missing .editor-lsp-dot, .editor-lsp.failed .editor-lsp-dot { background: var(--wc-yellow); }
