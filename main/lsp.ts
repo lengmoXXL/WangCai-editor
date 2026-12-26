@@ -54,14 +54,18 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
     return fromUser ?? read(posix.join(root, 'gradle.properties'));
   };
 
-  const setIfAbsent = (source: unknown, [key, ...rest]: string[], value: unknown): unknown => {
-    const base: Record<string, unknown> = source && typeof source === 'object' ? { ...source } : {};
-    if (rest.length === 0) {
-      if (base[key] === undefined) base[key] = value;
-      return base;
-    }
-    base[key] = setIfAbsent(base[key], rest, value);
-    return base;
+  const withGradleHome = (source: unknown, home: string) => {
+    const base = source && typeof source === 'object' && !Array.isArray(source) ? source as Record<string, unknown> : {};
+    const settings = base.settings && typeof base.settings === 'object' && !Array.isArray(base.settings) ? base.settings as Record<string, unknown> : {};
+    const java = settings.java && typeof settings.java === 'object' && !Array.isArray(settings.java) ? settings.java as Record<string, unknown> : {};
+    const imports = java.import && typeof java.import === 'object' && !Array.isArray(java.import) ? java.import as Record<string, unknown> : {};
+    const gradle = imports.gradle && typeof imports.gradle === 'object' && !Array.isArray(imports.gradle) ? imports.gradle as Record<string, unknown> : {};
+    const gradleJava = gradle.java && typeof gradle.java === 'object' && !Array.isArray(gradle.java) ? gradle.java as Record<string, unknown> : {};
+    if (gradleJava.home !== undefined) return source;
+    return {
+      ...base,
+      settings: { ...settings, java: { ...java, import: { ...imports, gradle: { ...gradle, java: { ...gradleJava, home } } } } },
+    };
   };
 
   // Only these SDK errors confirm process death. A timeout or disconnect still leaves the process running.
@@ -134,7 +138,7 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
       // A configured JVM wins, and a failed read counts as none declared
       const gradleHome = language === 'java' ? await gradleJavaHome(connection, root).catch(() => undefined) : undefined;
       const initializationOptions = gradleHome
-        ? setIfAbsent(override?.initializationOptions, ['settings', 'java', 'import', 'gradle', 'java', 'home'], gradleHome)
+        ? withGradleHome(override?.initializationOptions, gradleHome)
         : override?.initializationOptions;
       // Languages can share a command; what else differs between them still needs a process of its own.
       const shape = JSON.stringify([override?.env, initializationOptions, override?.settings, override?.diagnostics, override?.timeout]);

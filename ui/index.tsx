@@ -146,7 +146,7 @@ const keptShare = () => {
 const wrapKey = 'editor-wrap';
 const keptWrap = () => localStorage.getItem(wrapKey) === 'true';
 
-function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, workspace, workspaceLoading, known }: { context: UiContext; file: HistoryEntry; opened: OpenFile; peeking: boolean; navigate: Navigate; preview: boolean; wrap: boolean; workspace?: FileClick; workspaceLoading: boolean; known?: (path: string) => boolean }) {
+function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, workspace, workspaceLoading, known, language }: { context: UiContext; file: HistoryEntry; opened: OpenFile; peeking: boolean; navigate: Navigate; preview: boolean; wrap: boolean; workspace?: FileClick; workspaceLoading: boolean; known?: (path: string) => boolean; language?: string }) {
   const element = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLDivElement>(null);
   const divider = useRef<HTMLDivElement>(null);
@@ -168,7 +168,7 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
   }, [places]);
   const key = fileKey(file);
   const scope = workspace && fileKey(workspace);
-  const options = useMemo(() => serviceFor(file, workspace), [key, scope]);
+  const options = useMemo(() => serviceFor(file, workspace), [key, scope, language]);
   const [session, setSession] = useState(() => options && services?.session(options));
   // Reconfigure the server in place to preserve editor history and in-progress input.
   const server = useMemo(() => new Compartment(), []);
@@ -180,7 +180,12 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
   useEffect(() => {
     const running = services;
     // A server started before the workspace is known would pick its root from the file alone, so the wait comes first.
-    if (!options || !running || workspaceLoading) return;
+    if (!running || workspaceLoading) return;
+    if (!options) {
+      setSession(undefined);
+      void running.closeUnused();
+      return;
+    }
     void running.open(options);
     setSession(running.session(options));
     return running.subscribe(() => setSession(running.session(options)));
@@ -496,7 +501,8 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
   const [opened, setOpened] = useState<OpenFile>();
   const buffer = opened?.buffer;
   const [, redraw] = useReducer((n: number) => n + 1, 0);
-  const markdown = useSyncExternalStore(subscribeModes, () => languageOf(file.path)) === 'markdown';
+  const language = useSyncExternalStore(subscribeModes, () => languageOf(file.path));
+  const markdown = language === 'markdown';
   const [previewEnabled, setPreviewEnabled] = useState(true);
   const preview = markdown && previewEnabled;
   const [wrap, setWrap] = useState(keptWrap);
@@ -516,10 +522,11 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
   useEffect(() => {
     if (readSettled) onRead(key);
   }, [readSettled, key, onRead]);
-  // The editor shows the path and leaves the drawing to the preview, which is asked once per visit.
+  // The editor shows the path and leaves the drawing to the preview, which is asked whenever the file becomes previewable.
   const handed = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (buffer?.forPreview && handed.current !== key) { handed.current = key; void context.window.publish('preview:open', file); }
+    if (!buffer?.forPreview) { handed.current = undefined; return; }
+    if (handed.current !== key) { handed.current = key; void context.window.publish('preview:open', file); }
   }, [buffer?.forPreview, key]);
   return <section className="editor" aria-label="编辑器">
     <Navigation context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} dirty={buffer?.dirty ?? false} dirtyFailed={buffer?.writeFailed ?? false}
@@ -527,7 +534,7 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
       refresh={() => buffer?.read()} lsp={<LspStatus file={file} workspace={workspace} />} known={known} />
     <div className="editor-main">
       {opened && opened.buffer.text !== undefined
-        ? <EditorPage context={context} file={file} opened={opened} peeking={peeking} navigate={navigate} preview={preview} wrap={wrap} workspace={workspace} workspaceLoading={workspaceLoading} known={known} />
+        ? <EditorPage context={context} file={file} opened={opened} peeking={peeking} navigate={navigate} preview={preview} wrap={wrap} workspace={workspace} workspaceLoading={workspaceLoading} known={known} language={language} />
         : !readSettled && <div className="file-message">正在读取…</div>}
     </div>
   </section>;
@@ -680,14 +687,16 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
       const file = showing();
       const key = file && fileKey(file);
       const comparison = file && parseGitUri(file.path);
-      if (key !== renderedKey) {
+      const changed = key !== renderedKey;
+      if (changed) {
         hadFocus ||= !view.searching && container.contains(document.activeElement);
         renderedKey = key;
         read = false;
-        const options = file?.type === 'file' && !comparison && serviceFor(file);
-        page.serviceFile = options ? { ...options, reading: true } : undefined;
-        void services?.closeUnused();
       }
+      const options = file?.type === 'file' && !comparison ? serviceFor(file) : undefined;
+      const languageChanged = page.serviceFile?.language !== options?.language;
+      page.serviceFile = options ? { ...options, reading: !read } : undefined;
+      if (changed || languageChanged) void services?.closeUnused();
       mounted.render(<Body context={context} navigate={navigate}
         back={canStep(-1) ? () => step(-1) : undefined} forward={canStep(1) ? () => step(1) : undefined}
         openSearch={openSearch} workspace={workspace} loading={loading} scopeFailed={scopeFailed} retryScope={() => resolveScope(front)}
@@ -721,9 +730,10 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
     const offCwd = context.global.subscribe<string>('workspace:cwd', id => {
       if (front?.workspaceId === id) resolveScope(front);
     });
+    const offModes = subscribeModes(render);
     void context.global.publish('workspace:query', null);
     pages.set(history, page);
-    return { onSelect: render, dispose: () => { scopeRequest++; offCwd(); offWorkspace(); pages.delete(history); mounted.unmount(); unbindKeys(); offCursor(); } };
+    return { onSelect: render, dispose: () => { scopeRequest++; offModes(); offCwd(); offWorkspace(); pages.delete(history); mounted.unmount(); unbindKeys(); offCursor(); } };
   } });
 }
 

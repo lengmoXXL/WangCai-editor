@@ -382,21 +382,44 @@ function DiffSurface({ context, diff, uri, reading, wrap, jumps, blocks, openFil
     // A press that leaves the diff ends an insert mode still open, as the editor ends one on the way out.
     const leaveInsert = (event: FocusEvent) => {
       if (event.relatedTarget instanceof Node && host.contains(event.relatedTarget)) return;
+      windowPending = false;
+      clearTimeout(windowTimer);
       const cm = getCM(active);
       if (cm) Vim.exitInsertMode(cm as CodeMirrorV, true);
     };
+    const blurWindow = () => {
+      windowPending = false;
+      clearTimeout(windowTimer);
+    };
     host.addEventListener('focusout', leaveInsert);
+    window.addEventListener('blur', blurWindow);
     scroller.addEventListener('scroll', onScroll, { passive: true });
     page?.addEventListener('wangcai:shown', focus);
     // C-w h/l is answered ahead of the vim layer: a window capture listener scoped to this host sees the press first and
     // takes only that combination — C-o/C-i and every other key fall through, the jumps to the tab history.
     const onKey = (event: KeyboardEvent) => {
-      if (event.altKey || event.metaKey) return;
       if (!(event.target instanceof Node) || !host.contains(event.target)) return;
+      if (windowPending) {
+        if (!event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && (event.key === 'h' || event.key === 'l')) {
+          windowPending = false;
+          clearTimeout(windowTimer);
+          switchSide(event.key === 'h' ? 'a' : 'b');
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        windowPending = false;
+        clearTimeout(windowTimer);
+      }
+      if (event.altKey || event.metaKey) return;
       const key = event.key.toLowerCase();
-      const take = () => { event.preventDefault(); event.stopPropagation(); };
-      if (event.ctrlKey && !event.shiftKey && key === 'w') { windowPending = true; clearTimeout(windowTimer); windowTimer = setTimeout(() => { windowPending = false; }, 1000); take(); return; }
-      if (windowPending && (key === 'h' || key === 'l')) { windowPending = false; switchSide(key === 'h' ? 'a' : 'b'); take(); }
+      if (event.ctrlKey && !event.shiftKey && key === 'w') {
+        windowPending = true;
+        clearTimeout(windowTimer);
+        windowTimer = setTimeout(() => { windowPending = false; }, 1000);
+        event.preventDefault();
+        event.stopPropagation();
+      }
     };
     window.addEventListener('keydown', onKey, true);
     held.current = { view: () => active, write, count, rewrap, place, fit };
@@ -408,6 +431,7 @@ function DiffSurface({ context, diff, uri, reading, wrap, jumps, blocks, openFil
       release();
       for (const view of views) diffOpen.delete(view);
       host.removeEventListener('focusout', leaveInsert); scroller.removeEventListener('scroll', onScroll);
+      window.removeEventListener('blur', blurWindow);
       window.removeEventListener('keydown', onKey, true); clearTimeout(windowTimer);
       page?.removeEventListener('wangcai:shown', focus); offTheme();
       destroy(); held.current = undefined;

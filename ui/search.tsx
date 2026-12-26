@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import fuzzysort from 'fuzzysort';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
 import { directoryOf, fileKey, type FileClick, type HistoryEntry, type SearchHit } from '../shared';
 import { serviceFor, type FileSymbol, type LanguageServices } from './lsp';
+import { languageOf, subscribeModes } from './mode';
 import { Glass } from './chrome';
 
 const rowLimit = 200;
@@ -18,23 +19,6 @@ type SearchRow = { key: string; title: string; detail?: string; depth?: number; 
 type SearchRequest = { machine: FileClick['machine']; path: string; args: string[]; query?: string };
 type SearchResults<T> = { request: SearchRequest; rows: T[]; failed?: boolean };
 export const searchLocationKey = (file: FileClick) => JSON.stringify([fileKey(file), file.line, file.column]);
-
-function useDebouncedSearch<Row>(request: SearchRequest | undefined, load: (request: SearchRequest) => Promise<Row[]>, fail: (problem: Error) => void) {
-  const [result, setResult] = useState<SearchResults<Row>>();
-  const latest = useRef({ load, fail });
-  latest.current = { load, fail };
-  useEffect(() => {
-    if (request === undefined) return;
-    let alive = true;
-    const timer = setTimeout(() => {
-      void latest.current.load(request)
-        .then((rows) => { if (alive) setResult({ request, rows }); })
-        .catch((problem: Error) => { if (alive) { setResult({ request, rows: [], failed: true }); latest.current.fail(problem); } });
-    }, 150);
-    return () => { alive = false; clearTimeout(timer); };
-  }, [request]);
-  return result?.request === request ? result : undefined;
-}
 
 // Flags after a standalone -- go to rg.
 const rgQuery = (query: string) => {
@@ -79,11 +63,43 @@ export function Search({ context, services, visited, workspace, workspaceLoading
     ? { machine, path: directory, args: flags } : undefined, [context, mode, workspaceLoading, scope, args]);
   const grepRequest = useMemo(() => mode === 'grep' && needle && !workspaceLoading
     ? { machine, path: directory, query: needle, args: flags } : undefined, [context, mode, workspaceLoading, scope, args, needle]);
-  const failSearch = (problem: Error) => { context.log.error(problem.message); context.notify.error('搜索失败'); };
-  const listed = useDebouncedSearch<string>(fileRequest, request => context.ui.request<string[]>('find-files', request), failSearch);
-  const grepped = useDebouncedSearch<SearchHit>(grepRequest, request => context.ui.request<SearchHit[]>('grep', request), failSearch);
+  const language = useSyncExternalStore(subscribeModes, () => visited ? languageOf(visited.path) : undefined);
+  const [fileResults, setFileResults] = useState<SearchResults<string>>();
+  const [grepResults, setGrepResults] = useState<SearchResults<SearchHit>>();
+  const listed = fileResults?.request === fileRequest ? fileResults : undefined;
+  const grepped = grepResults?.request === grepRequest ? grepResults : undefined;
   const files = listed?.rows;
   const matches = grepped?.rows;
+  useEffect(() => {
+    if (fileRequest === undefined) return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      void context.ui.request<string[]>('find-files', fileRequest)
+        .then((rows) => { if (alive) setFileResults({ request: fileRequest, rows }); })
+        .catch((problem: Error) => {
+          if (!alive) return;
+          setFileResults({ request: fileRequest, rows: [], failed: true });
+          context.log.error(problem.message);
+          context.notify.error('搜索失败');
+        });
+    }, 150);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [fileRequest, context]);
+  useEffect(() => {
+    if (grepRequest === undefined) return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      void context.ui.request<SearchHit[]>('grep', grepRequest)
+        .then((rows) => { if (alive) setGrepResults({ request: grepRequest, rows }); })
+        .catch((problem: Error) => {
+          if (!alive) return;
+          setGrepResults({ request: grepRequest, rows: [], failed: true });
+          context.log.error(problem.message);
+          context.notify.error('搜索失败');
+        });
+    }, 150);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [grepRequest, context]);
   useEffect(() => {
     if (mode !== 'symbols' || !visited) return;
     // A cross-file preview drops the visited file from the ones a server is kept for. Show it again before asking for its symbols.
@@ -94,9 +110,15 @@ export function Search({ context, services, visited, workspace, workspaceLoading
     let alive = true;
     void services.symbols(options)
       .then((found) => { if (alive) { setSymbols(found); } })
-      .catch((problem: Error) => { if (alive) { setSymbols([]); setSymbolsFailed(true); failSearch(problem); } });
+      .catch((problem: Error) => {
+        if (!alive) return;
+        setSymbols([]);
+        setSymbolsFailed(true);
+        context.log.error(problem.message);
+        context.notify.error('搜索失败');
+      });
     return () => { alive = false; };
-  }, [mode, services, visitedReady, peek, visited]);
+  }, [mode, services, visitedReady, peek, visited, context, language]);
   const { rows, answered } = useMemo(() => {
     const capped = (answered: boolean, drawn: SearchRow[]) => ({ answered, rows: drawn.slice(0, rowLimit) });
     const prefix = directory.endsWith('/') ? directory : `${directory}/`;

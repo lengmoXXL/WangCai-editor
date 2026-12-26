@@ -145,6 +145,7 @@ export function registerFiles(context: MainContext, { withConnection }: ReturnTy
     withConnection(machine, async (connection) => {
       const mime = pictureType(path);
       if (!mime) throw new Error('暂不支持该图片格式');
+      if (await fileSize(connection, path) > imageCeiling) throw new Error('图片过大，无法预览');
       const bytes = await connection.fs.readFile(path);
       if (bytes.byteLength > imageCeiling) throw new Error('图片过大，无法预览');
       return { mime, data: Buffer.from(bytes).toString('base64') };
@@ -177,8 +178,9 @@ export function registerFiles(context: MainContext, { withConnection }: ReturnTy
         const rows = Buffer.from(await connection.fs.readFile(path)).toString('utf8').split(/\r?\n/);
         const block = subpath.startsWith('^') && subpath.length > 1 ? subpath.slice(1) : undefined;
         const heading = block ? undefined : subpath.split('#').filter(Boolean).pop();
-        const at = block
-          ? rows.findIndex((row) => new RegExp(`\\^${block}(?![\\w-])`).test(row))
+        const blockPattern = block ? new RegExp(`\\^${block.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`) : undefined;
+        const at = blockPattern
+          ? rows.findIndex((row) => blockPattern.test(row))
           : heading ? rows.findIndex((row) => /^#{1,6}\s+(.+?)\s*$/.exec(row)?.[1].toLowerCase() === heading.toLowerCase()) : -1;
         if (at >= 0) line = at + 1;
       }

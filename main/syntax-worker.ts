@@ -80,14 +80,11 @@ if (configured !== undefined) {
 }
 let active: { languages: SyntaxLanguages; assets: Record<string, string> } = existsSync(cache)
   ? JSON.parse(readFileSync(cache, 'utf8')) : { languages: defaults, assets: {} };
-const saveCache = (snapshot: typeof active) => {
-  const temporary = `${cache}.tmp`;
-  writeFileSync(temporary, JSON.stringify(snapshot));
-  renameSync(temporary, cache);
-};
 if (useDefaults && isPreviousDefault(active.languages)) {
   active.languages = defaults;
-  saveCache(active);
+  const temporary = `${cache}.tmp`;
+  writeFileSync(temporary, JSON.stringify(active));
+  renameSync(temporary, cache);
 }
 if (useDefaults) writeFileSync(file, JSON.stringify(defaults, null, 2) + '\n');
 const grammars = new Map<string, Promise<GrammarSet>>();
@@ -146,9 +143,13 @@ function prepareRule(id: string, languages: SyntaxLanguages) {
       languages: Object.fromEntries(ordered.map(key => [key, rules[key]])),
       assets: Object.fromEntries(Object.entries({ ...active.assets, ...assets }).filter(([source]) => used.has(source))),
     };
-    saveCache(next);
+    const assetsChanged = Object.entries(assets).some(([source, value]) => Object.hasOwn(active.assets, source) && active.assets[source] !== value);
+    const temporary = `${cache}.tmp`;
+    writeFileSync(temporary, JSON.stringify(next));
+    renameSync(temporary, cache);
     active = next;
-    grammars.clear();
+    if (assetsChanged) grammars.clear();
+    else grammars.delete(id);
     if (compiled) grammars.set(id, Promise.resolve(compiled));
     embeddedFailures.delete(id);
     port.postMessage({ languages: next.languages } satisfies SyntaxReply);
@@ -187,8 +188,7 @@ async function embeddedGrammar(languages: SyntaxLanguages, name: string) {
   if (signature !== JSON.stringify(active.languages[id]) && embeddedFailures.get(id) !== signature) {
     void prepareRule(id, languages).catch(() => { embeddedFailures.set(id, signature); });
   }
-  const current = languageNamed(active.languages, alias);
-  if (current) return loaded(current);
+  if (Object.hasOwn(active.languages, id)) return loaded(id);
 }
 let parser: TreeSitter.Parser | undefined;
 const read = <T>(grammar: Grammar, text: string, readRoot: (root: TreeSitter.Node, captures: Map<number, string>) => T) => {

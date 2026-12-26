@@ -126,7 +126,9 @@ done
       // Git stores the link text, including for dangling links. The SDK's readFile follows the link.
       const link = await connection.subprocess.exec('readlink', ['-n', absolute], { cwd: root });
       if (link.code === 0) return link.stdout;
-      if (!(await connection.fs.stat(absolute))?.isDirectory) {
+      const info = await connection.fs.stat(absolute);
+      if (!info) return Buffer.alloc(0);
+      if (!info.isDirectory) {
         const length = await connection.subprocess.exec('wc', ['-c', absolute], { cwd: root });
         if (length.code !== 0) throw new Error(Buffer.from(length.stderr).toString().trim() || '无法读取文件大小');
         const size = parseInt(Buffer.from(length.stdout).toString(), 10);

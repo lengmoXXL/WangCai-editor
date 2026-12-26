@@ -65,7 +65,7 @@ function inlineTokens(root: Node, offset: number, captures: Map<number, string>)
       let brackets = 0;
       const children = node.children.flatMap(child => {
         const from = offset + child.startIndex, to = offset + child.endIndex;
-        if (child.type === '(' || (['[', ']'].includes(child.type) && brackets++ < 2)) return [{ name: 'LinkMark', from, to }];
+        if (child.type === '(' || child.type === ')' || (['[', ']'].includes(child.type) && brackets++ < 2)) return [{ name: 'LinkMark', from, to }];
         if (child.type === 'link_text' || child.type === 'image_description') return wiki ? [] : contentTokens(child, child.startIndex, child.endIndex);
         if (child.type === 'link_label') return [{ name: 'LinkLabel', from, to }];
         if (child.type === 'link_destination') return [{ name: 'URL', from, to, capture: inWiki(child) ? undefined : 'text.uri' }];

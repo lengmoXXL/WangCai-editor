@@ -406,8 +406,8 @@ class Session {
 
   private fail(problem: Error) {
     if (this.closed) return;
+    if (this.error !== problem.message) this.context.notify.error(problem.message);
     this.error = problem.message;
-    this.context.notify.error(problem.message);
     this.changed();
   }
 
@@ -631,7 +631,9 @@ export class LanguageServices {
           return null;
         });
       if (!info) {
+        if (this.opening.get(key) !== opening) return;
         const prior = this.byFile.get(key);
+        if (prior && prior.options.language !== options.language) this.byFile.delete(key);
         if (automatic && revival && prior && needed()) this.scheduleRetry(prior.session.info.session, revival);
         return;
       }
@@ -666,7 +668,8 @@ export class LanguageServices {
 
   // An open view follows the replacement session after a restart.
   session(options: OpenOptions) {
-    const found = this.byFile.get(fileKey(options))?.session;
+    const stored = this.byFile.get(fileKey(options));
+    const found = stored?.options.language === options.language ? stored.session : undefined;
     return found && !found.closed ? found : undefined;
   }
 
@@ -842,18 +845,20 @@ export class LanguageServices {
 
   status(options: OpenOptions): ServiceStatus | undefined {
     const key = fileKey(options);
-    const recorded = this.byFile.get(key)?.session;
+    const stored = this.byFile.get(key);
+    const recorded = stored?.options.language === options.language ? stored.session : undefined;
     if (recorded && !recorded.closed) return this.describe(recorded);
     const missing = this.missing.get(key);
     // A missing executable has no reported server name.
-    if (missing) return { server: missing.language, state: 'missing', error: missing.error };
+    if (missing?.language === options.language) return { server: missing.language, state: 'missing', error: missing.error };
     return recorded && this.describe(recorded);
   }
 
   async restart(options: OpenOptions) {
     const key = fileKey(options);
     if (!this.demand.files.has(key)) return;
-    const found = this.byFile.get(key)?.session;
+    const stored = this.byFile.get(key);
+    const found = stored?.options.language === options.language ? stored.session : undefined;
     if (!found || this.servers.get(found.info.session)?.client !== found) { await this.open(options); return; }
     const session = found.info.session;
     clearTimeout(this.servers.get(session)?.timer);

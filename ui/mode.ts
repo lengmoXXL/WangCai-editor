@@ -28,7 +28,7 @@ export async function trackModes(context: UiContext) {
 }
 
 export function languageOf(path: string) {
-  return languageForPath(languages, path);
+  return languages ? languageForPath(languages, path) : undefined;
 }
 
 class EmbeddedRegion extends RangeValue {
