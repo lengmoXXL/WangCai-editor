@@ -1,7 +1,8 @@
 import { LSPClient, LSPPlugin, Workspace, hoverTooltips, serverCompletionSource, serverDiagnostics, signatureHelp, type Transport, type WorkspaceFile } from '@codemirror/lsp-client';
 import { acceptCompletion, autocompletion, closeCompletion, completionKeymap, completionStatus, moveCompletionSelection, startCompletion, type CompletionSource } from '@codemirror/autocomplete';
-import { EditorView, keymap, tooltips } from '@codemirror/view';
-import { Facet, Prec, type Extension } from '@codemirror/state';
+import { EditorView, ViewPlugin, keymap, tooltips } from '@codemirror/view';
+import { Compartment, Facet, Prec, type Extension } from '@codemirror/state';
+import { getCM } from '@replit/codemirror-vim';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
 import { fileKey, machineKey, type FileClick, type LspData, type LspExit, type LspProcess, type LspSession, type OpenOptions, type ReadResult } from '../shared';
 import { changesBetween } from './merge';
@@ -98,13 +99,30 @@ const navigateCompletion = (forward: boolean) => (view: EditorView) => {
   if (!inserting(view)) return false;
   return completionStatus(view.state) === 'active' ? moveCompletionSelection(forward)(view) : startCompletion(view);
 };
+
+// Signature help repeats while the server answers; leaving insert mode cancels a pending request and closes its
+// tooltip, and Escape cancels or closes it outside insert mode. Reconfiguring waits for the current update to finish.
+const signature = new Compartment();
+const resetSignature = (view: EditorView) => {
+  queueMicrotask(() => {
+    if (!view.dom.isConnected) return;
+    view.dispatch({ effects: signature.reconfigure([]) });
+    view.dispatch({ effects: signature.reconfigure(signatureHelp()) });
+  });
+};
+
 const completionExtensions: Extension = [
   autocompletion({ override: [completionInInsertMode], defaultKeymap: false }),
   Prec.highest(keymap.of([
-    ...completionKeymap.filter(binding => binding.key !== 'Ctrl-Space').map(binding => {
+    ...completionKeymap.filter(binding => binding.key !== 'Ctrl-Space' && binding.key !== 'Escape').map(binding => {
       if (!binding.run) return binding;
       return { ...binding, run: whileInserting(binding.run) };
     }),
+    { key: 'Escape', run: (view) => {
+      if (!inserting(view) || completionStatus(view.state) !== 'active') return false;
+      resetSignature(view);
+      return closeCompletion(view);
+    } },
     { key: 'Tab', run: whileInserting(acceptCompletion) },
     { key: 'Ctrl-n', run: navigateCompletion(true) },
     { key: 'Ctrl-p', run: navigateCompletion(false) },
@@ -118,6 +136,32 @@ const completionExtensions: Extension = [
       if (view.dom.isConnected && completionStatus(view.state) && !inserting(view)) closeCompletion(view);
     });
   }),
+];
+
+const signatureDismiss = [
+  ViewPlugin.fromClass(class {
+    private readonly cm: ReturnType<typeof getCM>;
+    private readonly onMode: (event: { mode?: string }) => void;
+    private wasInserting: boolean;
+    constructor(view: EditorView) {
+      this.cm = getCM(view);
+      this.wasInserting = inserting(view);
+      this.onMode = (event) => {
+        const current = event?.mode === 'insert';
+        if (this.wasInserting && !current) resetSignature(view);
+        this.wasInserting = current;
+      };
+      this.cm?.on('vim-mode-change', this.onMode);
+    }
+    destroy() { this.cm?.off('vim-mode-change', this.onMode); }
+  }),
+  Prec.highest(keymap.of([{
+    key: 'Escape',
+    run: (view) => {
+      if (!inserting(view)) resetSignature(view);
+      return false;
+    },
+  }])),
 ];
 
 const codeActionCapabilities = {
@@ -355,7 +399,7 @@ class Session {
       // A hover answers with whatever the server sends, which can be wider than the page it hovers over: the window-wide
       // space tooltips default to would let it cover the panels beside this one, so the tooltip lives inside the editor and
       // keeps to its page, where the sheet caps its size and the editor clips what is left.
-      extensions: [diagnostics, completionExtensions, signatureHelp(), codeActionCapabilities, hoverTooltips(), tooltips({
+      extensions: [diagnostics, completionExtensions, signature.of(signatureHelp()), signatureDismiss, codeActionCapabilities, hoverTooltips(), tooltips({
         position: 'absolute',
         tooltipSpace: (view) => view.scrollDOM.getBoundingClientRect(),
       })],

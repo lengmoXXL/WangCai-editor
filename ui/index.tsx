@@ -1,4 +1,4 @@
-import { history as undoHistory, indentMore, insertNewlineAndIndent } from '@codemirror/commands';
+import { deleteCharBackwardStrict, deleteCharForward, history as undoHistory, indentMore, insertNewlineAndIndent } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
 import { Annotation, Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
@@ -63,7 +63,15 @@ const enter = Prec.low(keymap.of([{
     return insertNewlineAndIndent(view);
   },
 }]));
-const chrome = [tab, enter, pasteOverSelection, ...viewChrome, undoHistory(),
+// Native Backspace can miss the character before an inline decorative widget (a lint point, for example) at the
+// caret; delete through the editor while inserting, and leave normal-mode keys to vim.
+const eraseBackward = (view: EditorView) => inserting(view) && deleteCharBackwardStrict(view);
+const eraseForward = (view: EditorView) => inserting(view) && deleteCharForward(view);
+const erase = Prec.high(keymap.of([
+  { key: 'Backspace', run: eraseBackward, shift: eraseBackward },
+  { key: 'Delete', run: eraseForward },
+]));
+const chrome = [tab, enter, erase, pasteOverSelection, ...viewChrome, undoHistory(),
   EditorState.tabSize.of(2), indentUnit.of('  ')];
 let services: LanguageServices | undefined;
 const histories = new Map<string, History>();
@@ -464,7 +472,7 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
           resize(pageWidth() + (event.key === 'ArrowRight' ? 20 : -20));
         }} />}
     </div>
-    {menu && <Overlay className="code-menu" role="menu" label="语言服务" at={{ left: menu.x, top: menu.y }} onClose={closePanels}>
+    {menu && <Overlay className="code-menu lsp-menu" role="menu" label="语言服务" at={{ left: menu.x, top: menu.y }} onClose={closePanels}>
       {menu.entries.map(entry => <button key={entry.id} role="menuitem"
         onClick={() => {
           closePanels();

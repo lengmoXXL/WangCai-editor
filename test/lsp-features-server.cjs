@@ -3,6 +3,8 @@ const { appendFileSync } = require('node:fs');
 const { join } = require('node:path');
 
 const log = join(process.cwd(), 'lsp-events');
+const flags = new Set(process.argv.slice(2));
+const pointDiagnostic = flags.has('point');
 const record = (line) => appendFileSync(log, `${line}\n`);
 const range = (line, start, end) => ({ start: { line, character: start }, end: { line, character: end } });
 
@@ -49,7 +51,10 @@ const handle = (message) => {
     record(`didOpen ${uri}`);
     send({ method: 'textDocument/publishDiagnostics', params: {
       uri,
-      diagnostics: [{ range: range(0, 0, firstLineLength), severity: 1, code: 'demo', source: 'stub', message: 'demo diagnostic' }],
+      diagnostics: [{
+        range: pointDiagnostic ? range(0, firstLineLength, firstLineLength) : range(0, 0, firstLineLength),
+        severity: 1, code: 'demo', source: 'stub', message: 'demo diagnostic',
+      }],
     } });
     return;
   }
@@ -90,11 +95,13 @@ const handle = (message) => {
   }
   if (method === 'textDocument/signatureHelp') {
     record('signatureHelp');
-    reply(id, {
+    const result = {
       signatures: [{ label: 'greet(name: string, times: number): void', parameters: [{ label: 'name: string' }, { label: 'times: number' }], documentation: 'Greets someone' }],
       activeSignature: 0,
       activeParameter: 0,
-    });
+    };
+    if (flags.has('slow-signature')) setTimeout(() => { record('signatureReply'); reply(id, result); }, 3000);
+    else reply(id, result);
     return;
   }
   if (method === 'textDocument/codeAction') {

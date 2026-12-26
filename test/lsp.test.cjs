@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { basename, join } = require('node:path');
-const { backButton, clickFile, closeWorkspace, codeShowing, codeSurface, cursorAt, diagnostics, dismiss, dismissSearch, editorFocused, hoverTips, landedOn, lineBoxes, lineShown, lists, lspDetail, lspDot, machine, notification, noServerReason, placeFileName, placeList, placeRows, placeText, queryApplied, search, searchInput, searchMarks, searchPanel, searchRowEntries, searchRowNamed, showFile, shownPanel, showWritten, storedHistory, submitSearch, typeInto, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
+const { backButton, clickFile, closeWorkspace, codeShowing, codeSurface, cursorAt, diagnostics, dismiss, dismissSearch, editorFocused, hoverTips, landedOn, lineBoxes, lineShown, lists, lspDetail, lspDot, machine, notification, noServerReason, placeFileName, placeList, placeRows, placeText, queryApplied, search, searchInput, searchMarks, searchPanel, searchRowEntries, searchRowNamed, selectionMarks, showFile, shownPanel, showWritten, storedHistory, submitSearch, typeInto, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
 const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
 const { areaNameAt, flatBody, flatNames, flatServer, languageServers, openRust, openTs, serverFor, treeBody, treeNames, treeServer, messageServer, serverSaid } = require('./lsp-fixtures.cjs');
 
@@ -22,6 +22,8 @@ const referencesTitle = '引用';
 const implementationsTitle = '实现';
 const jumpServer = (mode) => serverFor('typescript', ['node', join(__dirname, 'lsp-jump-server.cjs'), mode]);
 const featuresServer = serverFor('typescript', ['node', join(__dirname, 'lsp-features-server.cjs')]);
+const pointServer = serverFor('typescript', ['node', join(__dirname, 'lsp-features-server.cjs'), 'point']);
+const slowSignatureServer = serverFor('typescript', ['node', join(__dirname, 'lsp-features-server.cjs'), 'slow-signature']);
 // What the jump stub logged so far, which is nothing until the server has been told about a file.
 const logged = (home) => existsSync(join(home, 'lsp-events')) ? readFileSync(join(home, 'lsp-events'), 'utf8') : '';
 // A view is built a moment after the window says its server is open, so the server hears of its file a moment later.
@@ -328,11 +330,35 @@ test('typing in insert mode completes names from the language server', { timeout
   const popup = shownPanel(page).locator('.cm-tooltip-autocomplete');
   await popup.waitFor({ timeout: 15000 });
   await popup.getByText('answerValue', { exact: true }).waitFor();
+  await popup.locator('.cm-completionInfo').waitFor({ timeout: 15000 });
+  assert.equal(await popup.evaluate((element) => getComputedStyle(element).overflow), 'visible');
   await page.keyboard.press('Enter');
   await codeShowing(shownPanel(page), `${line}answerValue`).waitFor();
   await page.keyboard.press('Escape');
   await until(() => readFileSync(main, 'utf8').includes('const result = answerValue'));
   assert.match(logged(home), /^completion /m);
+  assert.deepEqual(errors, []);
+}));
+
+test('Backspace deletes the character before a diagnostic point at the caret while inserting', { timeout: 120000 }, () => withWindow('wangcai-editor-point-backspace', pointServer, async ({ home, page, errors }) => {
+  const line = 'const result = 42;';
+  const main = await openTs(home, page, `${line}\n`, line);
+  await shownPanel(page).locator('.cm-lintPoint').first().waitFor({ state: 'attached', timeout: 60000 });
+  await lineBoxes(shownPanel(page)).filter({ hasText: line }).click();
+  await page.keyboard.press('A');
+  await page.keyboard.press('Backspace');
+  await until(() => readFileSync(main, 'utf8').startsWith('const result = 42\n'));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Backspace');
+  await lineBoxes(shownPanel(page)).filter({ hasText: 'const result = 42' }).waitFor();
+  await page.keyboard.press('x');
+  await until(() => readFileSync(main, 'utf8').startsWith('const result = 2\n'));
+  const box = await lineBoxes(shownPanel(page)).filter({ hasText: 'const result = 2' }).boundingBox();
+  await page.mouse.move(box.x + 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 80, box.y + box.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await until(async () => (await selectionMarks(shownPanel(page)).count()) > 0);
   assert.deepEqual(errors, []);
 }));
 
@@ -348,6 +374,65 @@ test('typing a call parenthesis shows signature help', { timeout: 120000 }, () =
   await until(async () => (await tips.allInnerTexts()).some((text) => text.replace(/\s+/g, ' ').includes('greet(name: string, times: number): void')), { timeout: 15000 });
   assert.match(logged(home), /^signatureHelp$/m);
   await page.keyboard.press('Escape');
+  await until(() => shownPanel(page).locator('.cm-lsp-signature-tooltip').count().then(n => n === 0));
+  assert.deepEqual(errors, []);
+}));
+
+test('leaving insert mode before signature help answers does not show it', { timeout: 120000 }, () => withWindow('wangcai-editor-signature-pending', slowSignatureServer, async ({ home, page, errors }) => {
+  const line = 'const result = greet';
+  await openTs(home, page, `${line}\n`, line);
+  await diagnostics(shownPanel(page)).first().waitFor({ timeout: 60000 });
+  await until(() => editorFocused(page));
+  await page.keyboard.press('A');
+  await page.keyboard.type('(');
+  await until(() => logged(home).includes('signatureHelp'));
+  await page.keyboard.press('Escape');
+  await until(() => logged(home).includes('signatureReply'), { timeout: 10000 });
+  await page.waitForTimeout(200);
+  assert.equal(await shownPanel(page).locator('.cm-lsp-signature-tooltip').count(), 0);
+  assert.deepEqual(errors, []);
+}));
+
+test('Escape cancels signature help requested outside insert mode', { timeout: 120000 }, () => withWindow('wangcai-editor-signature-normal-pending', slowSignatureServer, async ({ home, page, errors }) => {
+  const line = 'const result = greet';
+  await openTs(home, page, `${line}\n`, line);
+  await diagnostics(shownPanel(page)).first().waitFor({ timeout: 60000 });
+  await until(() => editorFocused(page));
+  const events = (name) => (logged(home).match(new RegExp(`^${name}$`, 'gm')) ?? []).length;
+  await page.keyboard.press('Meta+Shift+Space');
+  await until(() => events('signatureHelp') === 1);
+  await page.keyboard.press('v');
+  await until(async () => (await selectionMarks(shownPanel(page)).count()) > 0);
+  await page.keyboard.press('Escape');
+  await until(async () => (await selectionMarks(shownPanel(page)).count()) === 0);
+  await until(() => events('signatureReply') === 1, { timeout: 10000 });
+  await page.waitForTimeout(200);
+  assert.equal(await shownPanel(page).locator('.cm-lsp-signature-tooltip').count(), 0);
+  await page.keyboard.press('Meta+Shift+Space');
+  await until(() => events('signatureHelp') === 2);
+  await page.keyboard.press('R');
+  await page.keyboard.press('Escape');
+  await until(() => events('signatureReply') === 2, { timeout: 10000 });
+  await page.waitForTimeout(200);
+  assert.equal(await shownPanel(page).locator('.cm-lsp-signature-tooltip').count(), 0);
+  assert.deepEqual(errors, []);
+}));
+
+test('Escape closes active completion together with signature help', { timeout: 120000 }, () => withWindow('wangcai-editor-completion-signature', featuresServer, async ({ home, page, errors }) => {
+  const line = 'const result = greet';
+  await openTs(home, page, `${line}\n`, line);
+  await diagnostics(shownPanel(page)).first().waitFor({ timeout: 60000 });
+  await until(() => editorFocused(page));
+  await page.keyboard.press('A');
+  await page.keyboard.type('(');
+  const panel = shownPanel(page);
+  await panel.locator('.cm-lsp-signature-tooltip').waitFor({ timeout: 15000 });
+  await page.keyboard.type('va');
+  const popup = panel.locator('.cm-tooltip-autocomplete');
+  await popup.waitFor({ timeout: 15000 });
+  await page.keyboard.press('Escape');
+  await popup.waitFor({ state: 'detached' });
+  await until(() => panel.locator('.cm-lsp-signature-tooltip').count().then(n => n === 0));
   assert.deepEqual(errors, []);
 }));
 

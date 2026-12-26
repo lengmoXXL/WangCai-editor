@@ -169,45 +169,81 @@ a.cm-md-link { cursor: pointer; }
 .editor-syntax-wrap:not(:hover) .editor-syntax:not(:focus-visible) + .editor-syntax-detail { display: none; }
 /* The panel is laid over the first lines of the text and only says what it has to, so it takes no pointer of its own: one
    moving through it is a pointer on the text underneath. */
-.editor-lsp-detail { position: absolute; top: calc(100% + 5px); right: 0; z-index: 6; display: grid; gap: 3px; min-width: 160px; max-width: 320px; padding: 6px 8px; font-size: 11px; line-height: 1.4; pointer-events: none; color: var(--wc-muted); }
+.editor-lsp-detail { position: absolute; top: calc(100% + 5px); right: 0; z-index: 6; display: grid; gap: 3px; min-width: 160px; max-width: 320px; padding: 7px 9px; pointer-events: none; }
 .editor-syntax-detail { position: absolute; top: calc(100% + 1px); right: 6px; z-index: 7; width: max-content; max-width: min(320px, calc(100% - 12px)); padding: 6px 8px; font-size: 11px; line-height: 1.4; pointer-events: none; white-space: pre-wrap; overflow-wrap: anywhere; }
-.editor-lsp-name { color: var(--wc-foreground); }
+.editor-lsp-name { color: var(--wc-foreground); font-weight: 700; }
 .editor-lsp-detail span { overflow-wrap: anywhere; }
 .cm-tooltip { max-width: 100%; max-height: 100%; overflow: auto; overflow-wrap: anywhere; }
-/* The hover documentation card: the signature reads as its heading, with the body set at a comfortable reading measure. */
-.cm-tooltip.cm-tooltip-hover:has(.cm-lsp-hover-tooltip) {
-  max-width: min(620px, 100%); color: var(--wc-foreground);
-  background: var(--wc-surface); border: 1px solid var(--wc-border); border-radius: 8px; box-shadow: 0 12px 32px #00000073;
-  font-size: 12.5px; line-height: 1.65;
+/* Every language-service popup shares one floating card: hover docs, signature help, completion list and detail,
+   the language menu, location/code-action pickers, and the server status detail. */
+.cm-tooltip.cm-tooltip-hover:has(.cm-lsp-hover-tooltip),
+.cm-editor .cm-tooltip.cm-lsp-signature-tooltip,
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete:not(.cm-completionInfo),
+.cm-editor .cm-tooltip.cm-completionInfo:not(.cm-tooltip-autocomplete),
+.cm-editor .cm-tooltip:has(.cm-tooltip-lint),
+.editor-lsp-detail, .lsp-places, .code-menu.lsp-menu {
+  color: var(--wc-foreground);
+  background: var(--wc-surface); border: 1px solid var(--wc-border); border-radius: 7px; box-shadow: 0 8px 24px #00000059;
+  font-size: 11.5px; line-height: 1.45;
 }
-.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip { padding: 12px 14px; }
-.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip pre { white-space: pre-wrap; }
-.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip pre:first-child { margin: 0 0 9px; padding: 0; font-weight: 700; }
-.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip pre:not(:first-child) { margin: 8px 0; padding: 8px 10px; border-radius: 4px; background: var(--wc-overlay); }
-.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip hr { margin: 9px 0; border: 0; border-top: 1px solid var(--wc-border); }
-.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip p { margin: 6px 0; }
-.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip ul,
-.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip ol { margin: 6px 0; padding-left: 1.5em; }
-.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip li { margin: 3px 0; }
-.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip li::marker { color: var(--wc-accent); }
-.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip a { color: var(--wc-cyan); text-decoration: none; }
-.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip a:hover { text-decoration: underline; }
-.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip :not(pre) > code { padding: 1px 4px; border-radius: 3px; background: var(--wc-overlay); font-size: .95em; }
-.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip h1, .cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip h2,
-.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip h3, .cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip h4,
-.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip h5, .cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip h6 { margin: 8px 0 4px; font-size: 1em; font-weight: 700; }
+.cm-tooltip.cm-tooltip-hover:has(.cm-lsp-hover-tooltip) { max-width: min(620px, 100%); }
+.cm-tooltip.cm-tooltip-hover .cm-lsp-hover-tooltip { padding: 7px 9px; }
+.cm-editor .cm-tooltip.cm-lsp-signature-tooltip { padding: 7px 9px; max-width: min(620px, 100%); }
+.cm-editor .cm-tooltip.cm-lsp-signature-tooltip.cm-lsp-signature-multiple { padding-left: 1.5em; }
+.cm-editor .cm-tooltip.cm-lsp-signature-tooltip .cm-lsp-signature-num { font-size: .85em; }
+.cm-editor .cm-tooltip.cm-lsp-signature-tooltip .cm-lsp-documentation { padding: 0; font-size: inherit; }
+.cm-editor .cm-tooltip.cm-completionInfo:not(.cm-tooltip-autocomplete) { padding: 7px 9px; }
+.cm-tooltip.cm-completionInfo .cm-lsp-completion-documentation { padding: 0; }
+.cm-editor .cm-tooltip:has(.cm-tooltip-lint) { padding: 3px; }
+.cm-editor .cm-tooltip-lint { padding: 0; margin: 0; list-style: none; }
+.cm-editor .cm-tooltip-lint .cm-diagnostic { padding: 2px 6px 2px 8px; }
+.cm-editor .cm-tooltip-lint .cm-diagnosticSource { color: var(--wc-muted); opacity: 1; }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete:not(.cm-completionInfo) { padding: 3px; overflow: visible; }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete:not(.cm-completionInfo) > ul { font-family: inherit; line-height: 1.4; max-width: min(620px, 95vw); }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete:not(.cm-completionInfo) > ul > :is(li, completion-section) { padding: 2px 6px; line-height: 1.4; }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete:not(.cm-completionInfo) > ul > li { border-radius: 4px; }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete:not(.cm-completionInfo) > ul > li[aria-selected] { background: var(--wc-selection); color: var(--wc-foreground); }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete:not(.cm-completionInfo) > ul > completion-section { border-bottom: 1px solid var(--wc-border); opacity: 1; color: var(--wc-muted); font-size: .92em; }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete:not(.cm-completionInfo) .cm-completionDetail { color: var(--wc-muted); }
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete:not(.cm-completionInfo) .cm-completionMatchedText { text-decoration-color: var(--wc-accent); text-underline-offset: 2px; }
+/* Hover, completion, and signature documentation share the same markdown typography. */
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) pre { white-space: pre-wrap; }
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) pre:first-child { margin: 0 0 5px; padding: 0; font-weight: 700; }
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) pre:not(:first-child) { margin: 4px 0; padding: 5px 7px; border-radius: 3px; background: var(--wc-overlay); }
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) hr { margin: 5px 0; border: 0; border-top: 1px solid var(--wc-border); }
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) p { margin: 3px 0; }
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) ul,
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) ol { margin: 3px 0; padding-left: 1.4em; }
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) li { margin: 1px 0; }
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) li::marker { color: var(--wc-accent); }
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) a { color: var(--wc-cyan); text-decoration: none; }
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) a:hover { text-decoration: underline; }
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) :not(pre) > code { padding: 1px 3px; border-radius: 3px; background: var(--wc-overlay); font-size: .95em; }
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) h1,
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) h2,
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) h3,
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) h4,
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) h5,
+.cm-editor .cm-lsp-documentation:is(.cm-lsp-hover-tooltip, .cm-lsp-completion-documentation, .cm-lsp-signature-documentation) h6 { margin: 4px 0 2px; font-size: 1em; font-weight: 700; }
+/* lsp-client's own dialog panels keep the same surface and type scale. */
+.cm-editor .cm-panels:has(.cm-lsp-message, .cm-lsp-rename-panel, .cm-lsp-reference-panel) { background: var(--wc-surface); color: var(--wc-foreground); border-color: var(--wc-border); font-size: 11.5px; line-height: 1.45; }
+.cm-editor .cm-panel.cm-lsp-message, .cm-editor .cm-panel.cm-lsp-rename-panel, .cm-editor .cm-panels .cm-lsp-reference-panel { padding: 7px 9px; font-family: inherit; }
+.cm-editor .cm-panels .cm-lsp-reference-panel .cm-lsp-reference[aria-selected] { background: var(--wc-selection); }
+.cm-editor .cm-panels .cm-lsp-reference-panel .cm-lsp-reference-line { color: var(--wc-muted); }
 .editor-lsp-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--wc-muted); }
 .editor-lsp.open .editor-lsp-dot { background: var(--wc-accent); }
 .editor-lsp.closed .editor-lsp-dot, .editor-lsp.missing .editor-lsp-dot, .editor-lsp.failed .editor-lsp-dot { background: var(--wc-yellow); }
-.editor-lsp-detail, .editor-syntax-detail, .code-menu, .lsp-places { background: var(--wc-background); border: 1px solid var(--wc-border); border-radius: 5px; box-shadow: 0 10px 28px #0006; }
+.editor-syntax-detail, .code-menu { background: var(--wc-background); border: 1px solid var(--wc-border); border-radius: 5px; box-shadow: 0 10px 28px #0006; }
 /* The backdrop closes the menu it is under, so it must not be part of a region the window is dragged by: a click on one
    moves the window instead of landing here. */
 .editor-backdrop { position: fixed; inset: 0; z-index: 5; -webkit-app-region: no-drag; }
 .code-menu { position: fixed; z-index: 6; min-width: 132px; padding: 4px; }
-.lsp-places { position: absolute; right: 12px; bottom: 12px; z-index: 6; display: grid; gap: 1px; grid-template-columns: minmax(0, max-content); max-height: 60%; overflow: auto; min-width: 220px; max-width: 420px; padding: 4px; }
-.code-menu button, .lsp-place { font: inherit; color: inherit; background: transparent; border: 0; border-radius: 3px; text-align: left; cursor: pointer; }
+.code-menu.lsp-menu { padding: 3px; }
+.lsp-places { position: absolute; right: 12px; bottom: 12px; z-index: 6; display: grid; gap: 1px; grid-template-columns: minmax(0, max-content); max-height: 60%; overflow: auto; min-width: 220px; max-width: 420px; padding: 3px; }
+.code-menu button, .lsp-place { font: inherit; color: inherit; background: transparent; border: 0; border-radius: 4px; text-align: left; cursor: pointer; }
 .code-menu button { display: block; width: 100%; padding: 6px 8px; }
-.lsp-place { display: flex; gap: 12px; justify-content: space-between; padding: 5px 8px; }
+.code-menu.lsp-menu button { padding: 2px 6px; }
+.lsp-place { display: flex; gap: 12px; justify-content: space-between; padding: 2px 6px; }
 .code-menu button:hover, .lsp-place:hover { background: var(--wc-selection); }
 .code-menu button:focus-visible, .lsp-place:focus-visible { outline: 2px solid var(--wc-accent); outline-offset: -2px; }
 .lsp-place-file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
