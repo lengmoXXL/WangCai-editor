@@ -180,7 +180,6 @@ test('a file that cannot be read says so instead of reading forever, and refresh
   chmodSync(directory, 0o000);
   try {
     await clickFile(page, { type: 'file', machine, path: file });
-    // No read is in progress and nothing retries on its own: the page must not keep saying 正在读取….
     // No read is in progress and nothing retries on its own: the page stays empty and the reason is a card.
     await notification(page, 'error').filter({ hasText: /读取失败：Permission denied/ }).waitFor();
     assert.equal(await panel.locator('.file-message').count(), 0);

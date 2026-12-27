@@ -81,7 +81,11 @@ async function searchHits(connection: MachineConnection, cwd: string, chunks: As
       }
     }
     if (encoding === 'auto' || encoding === 'none') return;
-    try { decoder ??= new TextDecoder(encoding, { ignoreBOM: true }); } catch { return; }
+    try { decoder ??= new TextDecoder(encoding, { ignoreBOM: true }); }
+    catch {
+      // An unsupported configured encoding falls back to rg's own column count.
+      return;
+    }
     const bytes = Buffer.from(raw);
     let consumed = 0, matchByte = 0, decoded = '';
     while (consumed < bytes.length && decoded.length < prefix.length) {

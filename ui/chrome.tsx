@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
-import { directoryOf, type FileClick, type HistoryEntry, type SyntaxStatus } from '../shared';
+import { directoryOf, errorMessage, type FileClick, type HistoryEntry, type SyntaxStatus } from '../shared';
 
 // An explicit departure lets Back return to the jump site.
 export type Navigate = (file: HistoryEntry, departure?: HistoryEntry) => void;
@@ -33,7 +33,7 @@ export function Address({ context, base, navigate, address, known }: { context: 
         if (file.missing && !known?.(file.path)) { context.notify.error(`路径不存在: ${file.path}`); setPath(shown); return; }
         navigate(file);
       })
-      .catch((problem: Error) => { if (id === request.current) { context.notify.error(problem.message); setPath(shown); } });
+      .catch((problem: unknown) => { if (id === request.current) { context.notify.error(errorMessage(problem)); setPath(shown); } });
   }}>
     <input className="editor-path" aria-label="路径" title={shown} value={path} spellCheck={false}
       onFocus={(event) => event.currentTarget.select()}
@@ -63,7 +63,7 @@ function SyntaxIndicator({ context, path }: { context: UiContext; path: string }
           if (live) setSyntax(loaded);
         }
       } catch (error) {
-        if (live) context.notify.error(`加载 Tree-sitter 失败\n${error instanceof Error ? error.message : String(error)}`);
+        if (live) context.notify.error(`加载 Tree-sitter 失败\n${errorMessage(error)}`);
       } finally {
         checking = false;
         if (live) setPreparing(false);
@@ -114,14 +114,20 @@ export function Navigation({ context, file, navigate, back, forward, openSearch,
   lsp?: ReactNode; menu?: ReactNode; refreshTitle?: string; address?: string;
 }) {
   const previewButton = useRef<HTMLButtonElement>(null);
-  const openPreview = () => { void context.window.publish('preview:open', file); };
+  const openPreview = () => {
+    void context.window.publish('preview:open', file)
+      .catch((error: unknown) => context.notify.error(errorMessage(error)));
+  };
   useEffect(() => {
     // The window broadcasts leader keys to every tab. Only the visible header handles them.
     const offPreview = context.window.subscribe('editor:preview', () => {
       if (previewButton.current?.checkVisibility()) openPreview();
     });
     const offReveal = context.window.subscribe('editor:reveal', () => {
-      if (previewButton.current?.checkVisibility()) void context.window.publish('files:reveal', file);
+      if (previewButton.current?.checkVisibility()) {
+        void context.window.publish('files:reveal', file)
+          .catch((error: unknown) => context.notify.error(errorMessage(error)));
+      }
     });
     return () => { offPreview(); offReveal(); };
   }, [context, file]);

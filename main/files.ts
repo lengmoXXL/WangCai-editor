@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { workspaceAlias, type MachineConnection, type FileChanges } from '@lengmoxxl/sdk';
 import type { MainContext } from '@lengmoxxl/sdk/channel';
-import { fileKey, type FileClick, type ImageBytes, type ReadResult } from '../shared';
+import { errorMessage, fileKey, type FileClick, type ImageBytes, type ReadResult } from '../shared';
 import { findRoot, type machineAccess } from './machines';
 import { listFiles } from './search';
 
@@ -35,22 +35,29 @@ async function fileSize(connection: MachineConnection, path: string) {
   return parseInt(Buffer.from(sized.stdout).toString(), 10);
 }
 
-type Listen = (path: string, changed: (event: FileChanges) => void) => Promise<(replaced?: boolean) => void>;
+type Listen = (path: string, changed: (event: FileChanges) => void, rearm?: boolean) => Promise<() => void>;
 
-async function watchFile(connection: MachineConnection, path: string, listen: Listen, changed: () => void) {
-  const subscriptions = new Map<string, (replaced?: boolean) => void>();
+async function watchFile(connection: MachineConnection, path: string, listen: Listen, changed: () => void, failed: (error: unknown) => void) {
+  const subscriptions = new Map<string, () => void>();
+  // Watches whose directory changed and must be re-armed on the next scan; they stay active until replaced.
+  const refreshing = new Set<string>();
   let names = new Set<string>();
   let active = true;
   let queued = Promise.resolve();
   const onChange = ({ created, modified, removed }: FileChanges) => {
     const touched = [...created, ...modified, ...removed].filter(entry => names.has(entry) || entry === '/');
     if (!touched.length) return;
-    for (const [watched, detach] of subscriptions) {
-      if (!touched.some(entry => watched === entry || watched.startsWith(entry === '/' ? '/' : entry + '/'))) continue;
-      subscriptions.delete(watched);
-      detach(true);
+    for (const watched of subscriptions.keys()) {
+      if (touched.some(entry => watched === entry || watched.startsWith(entry === '/' ? '/' : entry + '/'))) refreshing.add(watched);
     }
-    queued = queued.then(scan).catch(() => undefined).then(() => { if (active) changed(); });
+    queued = queued.then(scan).then(() => {
+      if (active) changed();
+    }, (error: unknown) => {
+      // Refreshing watches stay armed until their replacements register, so a later scan or event tries again.
+      failed(error);
+      // The reader can still refresh its content even when re-arming the watches failed.
+      if (active) changed();
+    });
   };
   const scan = async () => {
     if (!active) return;
@@ -61,10 +68,18 @@ async function watchFile(connection: MachineConnection, path: string, listen: Li
     let added = false;
     const observe = async (entry: string) => {
       wanted.add(entry);
-      if (!active || subscriptions.has(entry)) return;
-      const stop = await listen(entry, onChange);
-      if (active) { subscriptions.set(entry, stop); added = true; }
-      else stop();
+      if (!active || (subscriptions.has(entry) && !refreshing.has(entry))) return;
+      // Each registration gets its own listener so detaching the old one cannot remove the replacement from a shared watch.
+      const replacing = refreshing.has(entry);
+      const listener = (change: FileChanges) => onChange(change);
+      const stop = await listen(entry, listener, replacing);
+      if (!active) { stop(); return; }
+      if (replacing) {
+        refreshing.delete(entry);
+        subscriptions.get(entry)?.();
+      }
+      subscriptions.set(entry, stop);
+      added = true;
     };
     for (const name of links) {
       let child = name, parent = posix.dirname(name);
@@ -88,6 +103,7 @@ async function watchFile(connection: MachineConnection, path: string, listen: Li
     names = next;
     for (const [entry, stop] of subscriptions) if (!wanted.has(entry)) {
       subscriptions.delete(entry);
+      refreshing.delete(entry);
       stop();
     }
     // Resolve again after arming a new name to catch a link changed during registration.
@@ -117,10 +133,10 @@ export function registerFiles(context: MainContext, { withConnection }: ReturnTy
       withConnection(machine, async (connection) => {
         // What the preview draws, and what is too large to read here, is the preview's to show: neither is read.
         if (pictureType(path) !== undefined || await fileSize(connection, path) > readCeiling) return { preview: true } as const;
-        const bytes = await connection.fs.readFile(path).catch(async (error: Error) => {
+        const bytes = await connection.fs.readFile(path).catch(async (error: unknown) => {
           // Only a stat that answers null means the file is gone; one that fails says nothing about it.
           if (await connection.fs.stat(path).then((stat) => stat === null, () => false)) return { missing: true } as const;
-          return { reason: `读取失败：${error.message}` };
+          return { reason: `读取失败：${errorMessage(error)}` };
         });
         if ('missing' in bytes || 'reason' in bytes) return bytes;
         let text: string;
@@ -194,33 +210,57 @@ export function registerFiles(context: MainContext, { withConnection }: ReturnTy
       return connection.fs.writeFile(destination, Buffer.from(text, 'utf8'));
     })));
 
-  type Subscription = { listeners: Set<(event: FileChanges) => void>; ready: Promise<() => void> };
+  type Subscription = { listeners: Set<(event: FileChanges) => void>; ready: Promise<void>; stop?: () => void };
   const subscriptions = new Map<string, Subscription>();
-  const listen = async (machine: FileClick['machine'], path: string, listener: (event: FileChanges) => void) => {
+  const startWatch = (machine: FileClick['machine'], path: string, listeners: Subscription['listeners']) =>
+    withConnection(machine, async (connection, keep) => {
+      const stop = await connection.fs.watch(path, {}, event => { for (const notify of listeners) notify(event); });
+      const release = keep();
+      return () => { stop(); release(); };
+    });
+  const listen = async (machine: FileClick['machine'], path: string, listener: (event: FileChanges) => void, rearm = false) => {
     const key = fileKey({ machine, path });
     let watch = subscriptions.get(key);
     if (!watch) {
       const listeners = new Set<(event: FileChanges) => void>();
-      const ready = withConnection(machine, async (connection, keep) => {
-        const stop = await connection.fs.watch(path, {}, event => { for (const notify of listeners) notify(event); });
-        const release = keep();
-        return () => { stop(); release(); };
+      const created: Subscription = { listeners, ready: Promise.resolve() };
+      created.ready = startWatch(machine, path, listeners).then((stop) => {
+        if (subscriptions.get(key) === created) created.stop = stop;
+        else stop();
       });
-      watch = { listeners, ready };
+      watch = created;
       subscriptions.set(key, watch);
     }
     watch.listeners.add(listener);
-    let stop: () => void;
-    try { stop = await watch.ready; }
+    try { await watch.ready; }
     catch (error) {
       if (subscriptions.get(key) === watch) subscriptions.delete(key);
       throw error;
     }
-    return (replaced = false) => {
+    if (rearm && subscriptions.get(key) === watch) {
+      try {
+        const nextStop = await startWatch(machine, path, watch.listeners);
+        if (subscriptions.get(key) !== watch) nextStop();
+        else {
+          const previous = watch.stop;
+          watch.stop = nextStop;
+          previous?.();
+        }
+      } catch (error) {
+        // Keep the previous watcher so the other listeners still receive changes.
+        watch.listeners.delete(listener);
+        if (subscriptions.get(key) === watch && !watch.listeners.size) {
+          subscriptions.delete(key);
+          watch.stop?.();
+        }
+        throw error;
+      }
+    }
+    return () => {
       watch.listeners.delete(listener);
-      if (subscriptions.get(key) !== watch || (!replaced && watch.listeners.size)) return;
+      if (subscriptions.get(key) !== watch || watch.listeners.size) return;
       subscriptions.delete(key);
-      stop();
+      watch.stop?.();
     };
   };
 
@@ -241,7 +281,9 @@ export function registerFiles(context: MainContext, { withConnection }: ReturnTy
     if (watched.started) return watched.started;
     watchers.set(key, watched);
     watched.started = withConnection(machine, async (connection, keep) => {
-      const close = await watchFile(connection, path, (entry, notify) => listen(machine, entry, notify), () => context.ui.publish('changed', key));
+      const close = await watchFile(connection, path, (entry, notify) => listen(machine, entry, notify), () => context.ui.publish('changed', key), (error) => {
+        context.log.warn(`Rescan ${key}: ${errorMessage(error)}`);
+      });
       if (signal.aborted || watchers.get(key) !== watched) { close(); return; }
       const release = keep();
       watched.close = () => { close(); release(); };

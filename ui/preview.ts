@@ -6,7 +6,7 @@ import { Decoration, EditorView, GutterMarker, ViewPlugin, WidgetType, gutterLin
 import { cursorLineDown, cursorLineUp, selectLineDown, selectLineUp } from '@codemirror/commands';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
 import { columnAt, startsProperties, tabWidth } from '../markdown-list';
-import { directoryOf, wikiSpans, type FileClick, type ImageBytes } from '../shared';
+import { directoryOf, errorMessage, wikiSpans, type FileClick, type ImageBytes } from '../shared';
 
 // Markdown image paths refer to the machine hosting the file.
 type PreviewImageSource = (url: string) => Promise<string>;
@@ -871,14 +871,13 @@ const metricsOf = (node: Node) => {
   }
   return metrics;
 };
-const descentOf = (node: Node) => metricsOf(node).descent;
 // The baseline of a text node's first character, which is where its line starts; undefined when nothing is drawn.
 const baselineOf = (node: Node) => {
   const range = document.createRange();
   if (node.nodeType === Node.ELEMENT_NODE) range.selectNodeContents(node);
   else { range.setStart(node, 0); range.setEnd(node, Math.min(1, node.textContent!.length)); }
   const box = range.getBoundingClientRect();
-  return box.height ? box.bottom - descentOf(node) : undefined;
+  return box.height ? box.bottom - metricsOf(node).descent : undefined;
 };
 // The foot of a line's first visual line: the baseline of the first text drawn on it, or, for a line that holds
 // nothing but a picture, the foot of the picture.
@@ -1037,17 +1036,20 @@ export function markdownPreview(context: UiContext, file: FileClick, navigate: (
             if (at) navigate({ type: 'file', machine: file.machine, path: at.path, line: at.line });
             else context.notify.error(`未找到笔记：${wikiTarget}`);
           })
-          .catch((problem: Error) => { if (current()) context.notify.error(problem.message); });
+          .catch((problem: unknown) => { if (current()) context.notify.error(errorMessage(problem)); });
         return;
       }
       const href = link.getAttribute('href')!;
       if (/^https?:\/\//i.test(href)) {
-        void context.host.open(href).catch((problem: Error) => { if (current()) context.notify.error(problem.message); });
+        void context.host.open(href).catch((problem: unknown) => { if (current()) context.notify.error(errorMessage(problem)); });
         return;
       }
       const line = linkLine(href);
       let path = href.split(/[?#]/)[0];
-      try { path = decodeURIComponent(path); } catch {}
+      try { path = decodeURIComponent(path); }
+      catch {
+        // Malformed percent-escapes keep the raw path for resolution.
+      }
       void context.ui.request<FileClick & { missing?: boolean }>('resolve', { machine: file.machine, base, path })
         .then(target => {
           if (!current()) return;
@@ -1055,7 +1057,7 @@ export function markdownPreview(context: UiContext, file: FileClick, navigate: (
           if (target.missing && !known?.(target.path)) { context.notify.error(`路径不存在: ${target.path}`); return; }
           navigate(target.type === 'file' && line !== undefined ? { ...target, line } : target);
         })
-        .catch((problem: Error) => { if (current()) context.notify.error(problem.message); });
+        .catch((problem: unknown) => { if (current()) context.notify.error(errorMessage(problem)); });
     };
     dom.addEventListener('click', follow, capture);
     dom.addEventListener('keydown', event => { if (event.key === 'Enter') follow(event); }, capture);

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import fuzzysort from 'fuzzysort';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
-import { directoryOf, fileKey, type FileClick, type HistoryEntry, type SearchHit } from '../shared';
+import { directoryOf, errorMessage, fileKey, type FileClick, type HistoryEntry, type SearchHit } from '../shared';
 import { serviceFor, type FileSymbol, type LanguageServices } from './lsp';
 import { languageOf, subscribeModes } from './mode';
 import { Glass } from './chrome';
@@ -76,10 +76,10 @@ export function Search({ context, services, visited, workspace, workspaceLoading
     const timer = setTimeout(() => {
       void context.ui.request<string[]>('find-files', fileRequest)
         .then((rows) => { if (alive) setFileResults({ request: fileRequest, rows }); })
-        .catch((problem: Error) => {
+        .catch((problem: unknown) => {
           if (!alive) return;
           setFileResults({ request: fileRequest, rows: [], failed: true });
-          context.log.error(problem.message);
+          context.log.error(errorMessage(problem));
           context.notify.error('搜索失败');
         });
     }, 150);
@@ -91,10 +91,10 @@ export function Search({ context, services, visited, workspace, workspaceLoading
     const timer = setTimeout(() => {
       void context.ui.request<SearchHit[]>('grep', grepRequest)
         .then((rows) => { if (alive) setGrepResults({ request: grepRequest, rows }); })
-        .catch((problem: Error) => {
+        .catch((problem: unknown) => {
           if (!alive) return;
           setGrepResults({ request: grepRequest, rows: [], failed: true });
-          context.log.error(problem.message);
+          context.log.error(errorMessage(problem));
           context.notify.error('搜索失败');
         });
     }, 150);
@@ -110,11 +110,11 @@ export function Search({ context, services, visited, workspace, workspaceLoading
     let alive = true;
     void services.symbols(options)
       .then((found) => { if (alive) { setSymbols(found); } })
-      .catch((problem: Error) => {
+      .catch((problem: unknown) => {
         if (!alive) return;
         setSymbols([]);
         setSymbolsFailed(true);
-        context.log.error(problem.message);
+        context.log.error(errorMessage(problem));
         context.notify.error('搜索失败');
       });
     return () => { alive = false; };

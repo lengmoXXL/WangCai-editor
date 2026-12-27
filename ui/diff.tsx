@@ -11,7 +11,7 @@ import { modeFor } from './mode';
 import { cursorOffset, cursorPosition, mapVimAction, restorePosition, viewChrome } from './view';
 import { boundedCache, watch } from './files';
 import { changesBetween } from './merge';
-import { fileKey, type Diff, type GitUri, type HistoryEntry } from '../shared';
+import { errorMessage, fileKey, type Diff, type GitUri, type HistoryEntry } from '../shared';
 import { Navigation, Overlay, pageOf, writing, type Navigate } from './chrome';
 
 // Split at the last ~ so a base revision such as HEAD~3 keeps its ancestry.
@@ -485,7 +485,7 @@ export function DiffView({ context, file, uri, navigate, back, forward, known }:
         setDiff(next);
         subscription.current?.retry();
       })
-      .catch((problem: Error) => { if (alive) { setFailed(true); context.notify.error(problem.message); } });
+      .catch((problem: unknown) => { if (alive) { setFailed(true); context.notify.error(errorMessage(problem)); } });
     return () => { alive = false; };
   }, [context, key, force, refresh]);
 
@@ -503,7 +503,8 @@ export function DiffView({ context, file, uri, navigate, back, forward, known }:
 
   const worktreePath = headPath ?? basePath ?? uri.path;
   const openFile = uri.head === ':empty' && !basePath ? undefined : ({ line, column }: Pick<FileClick, 'line' | 'column'>) => {
-    void context.window.publish('onclick', { type: 'file', machine: file.machine, path: worktreePath, line, column } satisfies FileClick);
+    void context.window.publish('onclick', { type: 'file', machine: file.machine, path: worktreePath, line, column } satisfies FileClick)
+      .catch((error: unknown) => context.notify.error(errorMessage(error)));
   };
 
   return <section className="editor editor-diff" aria-label="Git 差异">

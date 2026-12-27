@@ -1,11 +1,11 @@
 import { invertedEffects } from '@codemirror/commands';
 import { ChangeSet, MapMode, StateEffect, StateField, Text, Transaction, type ChangeDesc, type ChangeSpec } from '@codemirror/state';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
-import { fileKey, type FileClick, type ReadResult } from '../shared';
+import { errorMessage, fileKey, type FileClick, type ReadResult } from '../shared';
 import { diskChanges, mergeLines, preservesWrite } from './merge';
 
 // The host names its channel ahead of why a call failed; what a user is told is the reason alone.
-const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
+const reasonOf = (error: unknown) => errorMessage(error).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
 
 export const boundedCache = <V>(ceiling: number) => {
   const entries = new Map<string, V>();
@@ -29,7 +29,14 @@ export const watch = (context: UiContext, machine: FileClick['machine'], paths: 
   const holder = crypto.randomUUID();
   const keys = new Set(paths.map(path => fileKey({ machine, path })));
   const setActive = (path: string, active: boolean) =>
-    context.ui.request('watch', { holder, machine, path, active }).then(() => true, () => false);
+    context.ui.request('watch', { holder, machine, path, active }).then(() => true, (error: unknown) => {
+      // A failed watch registration is retried by the next refresh; the file stays readable in the meantime.
+      try { context.log.warn(`Watch ${path}: ${errorMessage(error)}`); }
+      catch {
+        // A context whose logger itself fails still reports this registration as inactive.
+      }
+      return false;
+    });
   const off = context.ui.subscribe<string>('changed', (changed) => { if (keys.has(changed)) refresh(); });
   const registrations = new Map<string, Promise<boolean>>();
   const register = (path: string) => {

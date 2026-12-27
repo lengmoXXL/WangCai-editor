@@ -7,7 +7,7 @@ import { gunzipSync } from 'node:zlib';
 import type * as TreeSitter from 'web-tree-sitter';
 import wasmBinary from 'web-tree-sitter/web-tree-sitter.wasm';
 import defaults from '../languages.json';
-import { languageForPath, languageNamed, type SyntaxGrammar, type SyntaxLanguages, type SyntaxStatus, type SyntaxToken } from '../shared';
+import { errorMessage, languageForPath, languageNamed, type SyntaxGrammar, type SyntaxLanguages, type SyntaxStatus, type SyntaxToken } from '../shared';
 import { syntaxSources } from '../syntax-sources.mjs';
 import { markdownTree } from './markdown';
 import type { SyntaxDocument, SyntaxReply, SyntaxRequest } from './syntax';
@@ -95,6 +95,7 @@ const remote = /^https?:\/\//i;
 const readRegistry = () => readFile(file, 'utf8').then(registry);
 
 const status = async (path: string): Promise<SyntaxStatus> => {
+  // A missing or invalid user registry leaves status to the built-in languages.
   const languages = await readRegistry().catch(() => undefined);
   const current = languageForPath(active.languages, path);
   const target = languages && languageForPath(languages, path);
@@ -115,7 +116,10 @@ const status = async (path: string): Promise<SyntaxStatus> => {
       if (Object.hasOwn(bundledSyntaxAssets, source)) return true;
       if (!Object.hasOwn(active.assets, source)) return false;
       if (remote.test(source)) return true;
-      return readFile(resolve(directory, source)).then(bytes => bytes.toString('base64') === active.assets[source], () => false);
+      return readFile(resolve(directory, source)).then(bytes => bytes.toString('base64') === active.assets[source], () => {
+        // An unreadable local asset counts as not installed, so the caller can prepare it again.
+        return false;
+      });
     }))).every(Boolean);
   return { language, abbreviation: abbreviation?.toUpperCase(), installed };
 };
@@ -171,7 +175,7 @@ async function load(id: string, { languages, assets }: typeof active): Promise<G
   try {
     const primaryGrammar = await grammar(rule, assets);
     return rule.inline ? { ...primaryGrammar, inline: await grammar(rule.inline, assets) } : primaryGrammar;
-  } catch (error) { throw new Error(`${id}: ${error instanceof Error ? error.message : String(error)}`); }
+  } catch (error) { throw new Error(`${id}: ${errorMessage(error)}`); }
 }
 
 const loaded = (id: string) => {
@@ -186,7 +190,10 @@ async function embeddedGrammar(languages: SyntaxLanguages, name: string) {
   if (!id) return;
   const signature = JSON.stringify(languages[id]);
   if (signature !== JSON.stringify(active.languages[id]) && embeddedFailures.get(id) !== signature) {
-    void prepareRule(id, languages).catch(() => { embeddedFailures.set(id, signature); });
+    void prepareRule(id, languages).catch(() => {
+      // Embedded highlighting degrades gracefully; this signature suppresses retrying the same failed grammar.
+      embeddedFailures.set(id, signature);
+    });
   }
   if (Object.hasOwn(active.languages, id)) return loaded(id);
 }
@@ -239,6 +246,7 @@ const codeTree = (grammar: Grammar, text: string, offset = 0, languages?: Syntax
 async function parse({ id, text }: SyntaxDocument) {
   if (!Object.hasOwn(active.languages, id)) return;
   const grammar = await loaded(id);
+  // A missing or invalid user registry falls back to the languages already active.
   const languages = id === 'markdown' || grammar.injections ? await readRegistry().catch(() => active.languages) : active.languages;
   if (id !== 'markdown') return codeTree(grammar, text, 0, languages);
   const inline = grammar.inline!;
@@ -263,6 +271,6 @@ port.on('message', async (request: SyntaxRequest) => {
     else await prepare(request.path);
     port.postMessage({ serial, result } satisfies SyntaxReply);
   } catch (error) {
-    port.postMessage({ serial, error: error instanceof Error ? error.message : String(error) } satisfies SyntaxReply);
+    port.postMessage({ serial, error: errorMessage(error) } satisfies SyntaxReply);
   }
 });

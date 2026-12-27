@@ -744,7 +744,7 @@ test('a comparison observes a newly watched path while its other watch is unavai
       if (path === '/right') await ready.promise;
     },
   };
-  const watched = watch({ ui }, { id: 'local' }, ['/left', '/right'], () => { snapshot = disk; });
+  const watched = watch({ ui, ...reporting() }, { id: 'local' }, ['/left', '/right'], () => { snapshot = disk; });
   try {
     disk = 'written before the right watch connected';
     ready.resolve();

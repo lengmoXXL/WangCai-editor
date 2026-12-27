@@ -4,7 +4,7 @@ import { Direction, EditorView, ViewPlugin, keymap, tooltips, type Rect } from '
 import { Compartment, Facet, Prec, type Extension } from '@codemirror/state';
 import { getCM } from '@replit/codemirror-vim';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
-import { fileKey, machineKey, type FileClick, type LspData, type LspExit, type LspProcess, type LspSession, type OpenOptions, type ReadResult } from '../shared';
+import { errorMessage, fileKey, machineKey, type FileClick, type LspData, type LspExit, type LspProcess, type LspSession, type OpenOptions, type ReadResult } from '../shared';
 import { changesBetween } from './merge';
 import { languageOf } from './mode';
 import { inserting } from './view';
@@ -482,10 +482,11 @@ class Session {
     this.changed();
   }
 
-  private fail(problem: Error) {
+  private fail(problem: unknown) {
     if (this.closed) return;
-    if (this.error !== problem.message) this.context.notify.error(problem.message);
-    this.error = problem.message;
+    const message = errorMessage(problem);
+    if (this.error !== message) this.context.notify.error(message);
+    this.error = message;
     this.changed();
   }
 
@@ -521,7 +522,7 @@ class Session {
       await this.applyEdit(edit);
       result = { applied: true };
     } catch (problem) {
-      result = { applied: false, failureReason: problem instanceof Error ? problem.message : String(problem) };
+      result = { applied: false, failureReason: errorMessage(problem) };
     }
     this.send(JSON.stringify({ jsonrpc: '2.0', id, result }));
   }
@@ -704,8 +705,8 @@ export class LanguageServices {
     // Automatic attempts preserve the exit diagnostic. An explicit open reports its launch failure.
     try {
       const info = await this.context.ui.request<LspSession | null>('lsp-open', options)
-        .catch((problem: Error) => {
-          if (!automatic && needed()) this.missing.set(key, { error: problem.message, language: options.language });
+        .catch((problem: unknown) => {
+          if (!automatic && needed()) this.missing.set(key, { error: errorMessage(problem), language: options.language });
           return null;
         });
       if (!info) {
@@ -787,9 +788,13 @@ export class LanguageServices {
 
   symbols(options: OpenOptions): Promise<FileSymbol[]> {
     return this.query(options, 'documentSymbol', async (found, signal) => {
-      const ask = () => found.request<ServerSymbol[] | null>('documentSymbol', { textDocument: { uri: uriOf(options.path) } }, signal).catch(() => undefined);
+      const ask = () => found.request<ServerSymbol[] | null>('documentSymbol', { textDocument: { uri: uriOf(options.path) } }, signal).catch((problem: unknown) => {
+        // A server that cannot answer leaves the symbol list empty; a non-abort failure is logged once.
+        if (!signal.aborted) this.context.log.file('lsp').warn(`documentSymbol: ${errorMessage(problem)}`);
+        return undefined;
+      });
       // Indexing may still be in progress when the first symbol list is empty.
-      const answer = await reask(ask, (symbols) => found.closed || (Array.isArray(symbols) && symbols.length > 0), 10, signal);
+      const answer = await reask(ask, (symbols) => found.closed || symbols === undefined || (Array.isArray(symbols) && symbols.length > 0), 10, signal);
       return Array.isArray(answer) ? outline(answer) : [];
     });
   }
@@ -799,7 +804,11 @@ export class LanguageServices {
       const extra = feature === 'references' ? { context: { includeDeclaration: true } } : {};
       const result = await found.request<unknown>(feature, {
         textDocument: { uri: uriOf(options.path) }, position, ...extra,
-      }, requestSignal).catch(() => undefined);
+      }, requestSignal).catch((problem: unknown) => {
+        // A failed lookup returns no locations; abort is the expected cancel path and stays quiet.
+        if (!requestSignal.aborted) this.context.log.file('lsp').warn(`${feature}: ${errorMessage(problem)}`);
+        return undefined;
+      });
       const places = Array.isArray(result) ? result : result ? [result] : [];
       return (places as ({ uri: string; range: Range } | { targetUri: string; targetSelectionRange: Range })[]).map((item) => {
         const [uri, range] = 'targetUri' in item ? [item.targetUri, item.targetSelectionRange] : [item.uri, item.range];
@@ -823,7 +832,11 @@ export class LanguageServices {
         || declared.some(candidate => candidate === kind || candidate.startsWith(`${kind}.`) || kind.startsWith(`${candidate}.`));
       const sourceKinds = ['source.organizeImports', 'source.fixAll'].filter(allows);
       const sourceAnswer = sourceKinds.length
-        ? await found.request<unknown>('codeAction', { ...base, context: { ...base.context, only: sourceKinds } }, requestSignal).catch(() => undefined)
+        ? await found.request<unknown>('codeAction', { ...base, context: { ...base.context, only: sourceKinds } }, requestSignal).catch((problem: unknown) => {
+          // Source actions are optional: a failure keeps the generic actions requested below available.
+          if (!requestSignal.aborted) this.context.log.file('lsp').warn(`source codeAction: ${errorMessage(problem)}`);
+          return undefined;
+        })
         : undefined;
       // The source request runs first: resolvable quick fixes returned by the generic request stay live on the server.
       const baseAnswer = await found.request<unknown>('codeAction', base, requestSignal);
@@ -980,7 +993,10 @@ export class LanguageServices {
     found.retired = true;
     found.stop(reason);
     const { session, generation } = found.info;
-    await this.context.ui.request('lsp-close', { session, generation }).catch(() => undefined);
+    await this.context.ui.request('lsp-close', { session, generation }).catch((error: unknown) => {
+      // The session is already retired here; log a failed close so a server left running can be diagnosed.
+      this.context.log.file('lsp').warn(`lsp-close ${session}: ${errorMessage(error)}`);
+    });
   }
 
   async closeUnused() {
@@ -1009,7 +1025,10 @@ export class LanguageServices {
     for (const [generation, { session, machine }] of this.unclaimed) {
       if (pending.has(machine)) continue;
       this.unclaimed.delete(generation);
-      closes.push(this.context.ui.request('lsp-close', { session, generation }).catch(() => undefined));
+      closes.push(this.context.ui.request('lsp-close', { session, generation }).catch((error: unknown) => {
+        // The unclaimed server is no longer tracked here; log a failed close for diagnosis.
+        this.context.log.file('lsp').warn(`lsp-close ${session}: ${errorMessage(error)}`);
+      }));
     }
     if (closes.length || this.opening.size !== openingCount) this.notify();
     await Promise.all(closes);

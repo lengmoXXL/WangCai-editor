@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import type { MachineConnection, Process } from '@lengmoxxl/sdk';
 import type { MainContext } from '@lengmoxxl/sdk/channel';
 import { findRoot, locate, type machineAccess } from './machines';
-import { machineKey, type LspProcess, type LspData, type LspSession, type OpenOptions, type Settings } from '../shared';
+import { errorMessage, machineKey, type LspProcess, type LspData, type LspSession, type OpenOptions, type Settings } from '../shared';
 
 type LanguageServer = { commands: string[][]; markers: string[] };
 
@@ -70,7 +70,7 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
 
   // Only these SDK errors confirm process death. A timeout or disconnect still leaves the process running.
   const nodeRefusal = (error: unknown) =>
-    /no longer exists|Process has exited/.test(String((error as Error)?.message ?? error));
+    /no longer exists|Process has exited/.test(errorMessage(error));
 
   // A replacement must wait for confirmed death, even if the connection drops during close.
   const confirmDeath = (session: string, { connection, id, release, handle }: Spawned & { handle?: Process }): Promise<void> => {

@@ -17,7 +17,7 @@ import { cursorPosition, inserting, mapVimAction, restorePosition, viewChrome, v
 import { DiffView, parseGitUri } from './diff';
 import { fileBuffers, type OpenFile } from './files';
 import { Search, searchLocationKey } from './search';
-import { fileKey, type FileClick, type GitUri, type History, type HistoryEntry } from '../shared';
+import { errorMessage, fileKey, type FileClick, type GitUri, type History, type HistoryEntry } from '../shared';
 import { Address, Glass, Navigation, Overlay, pageOf, writing, type Navigate, type PageProps } from './chrome';
 import './style.css';
 
@@ -80,7 +80,12 @@ const historyCeiling = 200;
 let openBuffer: ReturnType<typeof fileBuffers>;
 // A jump records departure and arrival in one turn. Flush immediately when a tab closes.
 let pendingSave: ReturnType<typeof setTimeout> | undefined;
-const writeHistory = (context: UiContext) => { void context.ui.request('save-history', Object.fromEntries(histories)).catch(() => undefined); };
+const writeHistory = (context: UiContext) => {
+  void context.ui.request('save-history', Object.fromEntries(histories)).catch((error: unknown) => {
+    // History persistence is best-effort; a failed save is logged and the in-memory navigation stays usable.
+    context.log.warn(`Save history: ${errorMessage(error)}`);
+  });
+};
 const saveHistory = (context: UiContext) => {
   if (pendingSave !== undefined) return;
   pendingSave = setTimeout(() => { pendingSave = undefined; writeHistory(context); });
@@ -153,7 +158,6 @@ const keptShare = () => {
   return kept > 0 && kept <= 1 ? kept : 1;
 };
 const wrapKey = 'editor-wrap';
-const keptWrap = () => localStorage.getItem(wrapKey) === 'true';
 
 function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, workspace, workspaceLoading, known, language }: { context: UiContext; file: HistoryEntry; opened: OpenFile; peeking: boolean; navigate: Navigate; preview: boolean; wrap: boolean; workspace?: FileClick; workspaceLoading: boolean; known?: (path: string) => boolean; language?: string }) {
   const element = useRef<HTMLDivElement>(null);
@@ -223,6 +227,8 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
         return;
       }
       if (found[0]) jumpFrom(departure, found[0]);
+    } catch (problem) {
+      if (!request.controller.signal.aborted) context.notify.error(`获取位置失败\n${errorMessage(problem)}`);
     } finally {
       // A question that failed still leaves the next press of the same jump free to ask again.
       if (pendingJump.current === request) pendingJump.current = undefined;
@@ -242,7 +248,7 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
     try {
       await services.applyCodeAction(options, entry);
     } catch (problem) {
-      context.notify.error(`执行代码操作失败\n${problem instanceof Error ? problem.message : String(problem)}`);
+      context.notify.error(`执行代码操作失败\n${errorMessage(problem)}`);
     }
   };
   const openActions = async () => {
@@ -260,7 +266,7 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
       if (found.length === 1) { await applyAction(found[0]); return; }
       setActions(found);
     } catch (problem) {
-      if (!controller.signal.aborted) context.notify.error(`获取代码操作失败\n${problem instanceof Error ? problem.message : String(problem)}`);
+      if (!controller.signal.aborted) context.notify.error(`获取代码操作失败\n${errorMessage(problem)}`);
     } finally {
       if (pendingActions.current === controller) pendingActions.current = undefined;
     }
@@ -514,7 +520,7 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
   const markdown = language === 'markdown';
   const [previewEnabled, setPreviewEnabled] = useState(true);
   const preview = markdown && previewEnabled;
-  const [wrap, setWrap] = useState(keptWrap);
+  const [wrap, setWrap] = useState(() => localStorage.getItem(wrapKey) === 'true');
   const toggleWrap = () => {
     const next = !wrap;
     localStorage.setItem(wrapKey, String(next));
@@ -535,7 +541,11 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
   const handed = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!buffer?.forPreview) { handed.current = undefined; return; }
-    if (handed.current !== key) { handed.current = key; void context.window.publish('preview:open', file); }
+    if (handed.current !== key) {
+      handed.current = key;
+      void context.window.publish('preview:open', file)
+        .catch((error: unknown) => context.notify.error(errorMessage(error)));
+    }
   }, [buffer?.forPreview, key]);
   return <section className="editor" aria-label="编辑器">
     <Navigation context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} dirty={buffer?.dirty ?? false} dirtyFailed={buffer?.writeFailed ?? false}
@@ -635,7 +645,8 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
     };
     const navigate: Navigate = (file, departure) => {
       if (file.type === 'directory') {
-        void context.window.publish('onclick', file);
+        void context.window.publish('onclick', file)
+          .catch((error: unknown) => context.notify.error(errorMessage(error)));
         return;
       }
       if (departure) push(departure);
@@ -674,6 +685,9 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
       if (!file || file.type !== 'file' || !container.checkVisibility()) return;
       void context.ui.request('cursor-reply', {
         nonce, cursor: { type: 'file', machine: file.machine, path: file.path, line: file.line ?? 1, column: file.column ?? 1 },
+      }).catch((error: unknown) => {
+        // The requester has its own timeout; log why this reply did not arrive.
+        context.log.warn(`Cursor reply: ${errorMessage(error)}`);
       });
     });
     let renderedKey: string | undefined;
@@ -726,7 +740,7 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
       render();
       void context.ui.request<FileClick>('resolve', value)
         .then(resolved => { if (request === scopeRequest) finishScope(resolved); })
-        .catch((problem: Error) => { if (request === scopeRequest) { scopeFailed = true; context.notify.error(problem.message); finishScope(undefined); } });
+        .catch((problem: unknown) => { if (request === scopeRequest) { scopeFailed = true; context.notify.error(errorMessage(problem)); finishScope(undefined); } });
     };
     const offWorkspace = context.global.subscribe<WorkspaceActive | null>('workspace:active', value => {
       if (workspaceId !== undefined && value && value.workspaceId !== workspaceId) {
@@ -740,7 +754,8 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
       if (front?.workspaceId === id) resolveScope(front);
     });
     const offModes = subscribeModes(render);
-    void context.global.publish('workspace:query', null);
+    void context.global.publish('workspace:query', null)
+      .catch((error: unknown) => context.notify.error(errorMessage(error)));
     pages.set(history, page);
     return { onSelect: render, dispose: () => { scopeRequest++; offModes(); offCwd(); offWorkspace(); pages.delete(history); mounted.unmount(); unbindKeys(); offCursor(); } };
   } });
@@ -762,7 +777,8 @@ export async function mount(_container: HTMLElement, context: UiContext) {
       saveHistory(context);
     }
   });
-  void context.global.publish('workspace:query', null);
+  void context.global.publish('workspace:query', null)
+    .catch((error: unknown) => context.notify.error(errorMessage(error)));
   // External file clicks reuse the workspace tab when it is already mounted.
   const off = context.window.subscribe<FileClick>('onclick', (file) => {
     if (file.type !== 'file') return;
@@ -770,7 +786,8 @@ export async function mount(_container: HTMLElement, context: UiContext) {
     const page = history && pages.get(history);
     if (page) page.navigate(file);
     else openTab(context, activeWorkspaceId, file);
-    void context.window.publish('core:show-view', { plugin: identity.id });
+    void context.window.publish('core:show-view', { plugin: identity.id })
+      .catch((error: unknown) => context.notify.error(errorMessage(error)));
   });
   return () => {
     offActive(); offTheme(); offModes();

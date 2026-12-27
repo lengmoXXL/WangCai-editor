@@ -1,5 +1,6 @@
 import type { FileClick, Profile } from '@lengmoxxl/sdk';
 export type { FileClick } from '@lengmoxxl/sdk';
+export const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 // Each side of a comparison has its own cursor and scroll position.
 export type HistoryEntry = FileClick & { top?: number; side?: 'a' | 'b' };
 export type History = { entries: HistoryEntry[]; index: number };

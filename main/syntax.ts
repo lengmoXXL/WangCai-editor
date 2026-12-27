@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import type { MainContext } from '@lengmoxxl/sdk/channel';
-import type { SyntaxLanguages } from '../shared';
+import { errorMessage, type SyntaxLanguages } from '../shared';
 
 export type SyntaxDocument = { id: string; text: string };
 type SyntaxCall = { method: 'languages' }
@@ -47,6 +47,9 @@ export function registerSyntax(context: MainContext) {
   ];
   return () => {
     for (const remove of handlers) remove();
-    void worker.terminate();
+    void worker.terminate().catch((error: unknown) => {
+      // The plugin is shutting down; a failed termination is logged for diagnosis.
+      context.log.warn(`Terminate syntax worker: ${errorMessage(error)}`);
+    });
   };
 }

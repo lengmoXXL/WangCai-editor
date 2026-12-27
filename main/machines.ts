@@ -44,7 +44,9 @@ exit "$code"`, 'sh', path, String(blockSize), program, ...args], options);
     }
     return await read(result, chunks());
   } finally {
-    if (remove) await connection.subprocess.exec('rm', ['-f', path], options).catch(() => undefined);
+    if (remove) await connection.subprocess.exec('rm', ['-f', path], options).catch(() => {
+      // Cleanup of the temporary output file is best-effort; the original command result is returned above.
+    });
   }
 }
 
