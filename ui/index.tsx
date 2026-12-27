@@ -1,3 +1,4 @@
+import { closeBrackets, deleteBracketPair } from '@codemirror/autocomplete';
 import { deleteCharBackwardStrict, deleteCharForward, history as undoHistory, indentMore, insertNewlineAndIndent } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
 import { Annotation, Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
@@ -65,13 +66,13 @@ const enter = Prec.low(keymap.of([{
 }]));
 // Native Backspace can miss the character before an inline decorative widget (a lint point, for example) at the
 // caret; delete through the editor while inserting, and leave normal-mode keys to vim.
-const eraseBackward = (view: EditorView) => inserting(view) && deleteCharBackwardStrict(view);
+const eraseBackward = (view: EditorView) => inserting(view) && (deleteBracketPair(view) || deleteCharBackwardStrict(view));
 const eraseForward = (view: EditorView) => inserting(view) && deleteCharForward(view);
 const erase = Prec.high(keymap.of([
   { key: 'Backspace', run: eraseBackward, shift: eraseBackward },
   { key: 'Delete', run: eraseForward },
 ]));
-const chrome = [tab, enter, erase, pasteOverSelection, ...viewChrome, undoHistory(),
+const chrome = [tab, enter, erase, pasteOverSelection, ...viewChrome, closeBrackets(), undoHistory(),
   EditorState.tabSize.of(2), indentUnit.of('  ')];
 let services: LanguageServices | undefined;
 const histories = new Map<string, History>();

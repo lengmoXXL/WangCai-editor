@@ -90,7 +90,10 @@ const handle = (message) => {
   }
   if (method === 'textDocument/completion') {
     record(`completion ${JSON.stringify(params)}`);
-    reply(id, [{ label: 'answerValue', kind: 6, insertText: 'answerValue', detail: '42', documentation: 'The answer' }]);
+    const documentation = flags.has('wide-completion')
+      ? 'The answer, with enough explanation that its detail card is wider than either side of the editor scroller. '.repeat(4)
+      : 'The answer';
+    reply(id, [{ label: 'answerValue', kind: 6, insertText: 'answerValue', detail: '42', documentation }]);
     return;
   }
   if (method === 'textDocument/signatureHelp') {

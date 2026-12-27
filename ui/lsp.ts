@@ -1,6 +1,6 @@
 import { LSPClient, LSPPlugin, Workspace, hoverTooltips, serverCompletionSource, serverDiagnostics, signatureHelp, type Transport, type WorkspaceFile } from '@codemirror/lsp-client';
 import { acceptCompletion, autocompletion, closeCompletion, completionKeymap, completionStatus, moveCompletionSelection, startCompletion, type CompletionSource } from '@codemirror/autocomplete';
-import { EditorView, ViewPlugin, keymap, tooltips } from '@codemirror/view';
+import { Direction, EditorView, ViewPlugin, keymap, tooltips, type Rect } from '@codemirror/view';
 import { Compartment, Facet, Prec, type Extension } from '@codemirror/state';
 import { getCM } from '@replit/codemirror-vim';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
@@ -111,8 +111,42 @@ const resetSignature = (view: EditorView) => {
   });
 };
 
+const placeCompletionInfo = (view: EditorView, list: Rect, option: Rect, info: Rect, space: Rect, tooltip?: HTMLElement) => {
+  const scaleX = tooltip?.offsetWidth ? (list.right - list.left) / tooltip.offsetWidth : 1;
+  const scaleY = tooltip?.offsetHeight ? (list.bottom - list.top) / tooltip.offsetHeight : 1;
+  const rtl = view.textDirection === Direction.RTL;
+  const margin = 8;
+  const leftRoom = list.left - space.left;
+  const rightRoom = space.right - list.right;
+  const width = info.right - info.left;
+  const height = info.bottom - info.top;
+  const side = rtl
+    ? width <= leftRoom - margin ? 'left' : width <= rightRoom - margin ? 'right' : undefined
+    : width <= rightRoom - margin ? 'right' : width <= leftRoom - margin ? 'left' : undefined;
+  if (side) {
+    const available = side === 'left' ? leftRoom : rightRoom;
+    const top = Math.max(space.top, Math.min(option.top, space.bottom - height)) - list.top;
+    const horizontal = side === 'left' ? 'right' : 'left';
+    return {
+      style: `top: ${top / scaleY}px; ${horizontal}: calc(100% + 4px); max-width: ${Math.min(400, available - margin) / scaleX}px`,
+      class: `cm-completionInfo-${side}`,
+    };
+  }
+  const below = space.bottom - list.bottom;
+  const above = list.top - space.top;
+  const drop = below >= height || below >= above;
+  const alignLeft = rightRoom >= leftRoom;
+  const available = alignLeft ? space.right - list.left : list.right - space.left;
+  const maxWidth = Math.max(0, Math.min(400, available - margin));
+  const vertical = drop ? 'top' : 'bottom';
+  const horizontal = alignLeft ? 'left' : 'right';
+  return {
+    style: `${vertical}: calc(100% + 4px); ${horizontal}: 0; max-width: ${maxWidth / scaleX}px`,
+    class: drop ? 'cm-completionInfo-below' : 'cm-completionInfo-above',
+  };
+};
 const completionExtensions: Extension = [
-  autocompletion({ override: [completionInInsertMode], defaultKeymap: false }),
+  autocompletion({ override: [completionInInsertMode], defaultKeymap: false, positionInfo: placeCompletionInfo }),
   Prec.highest(keymap.of([
     ...completionKeymap.filter(binding => binding.key !== 'Ctrl-Space' && binding.key !== 'Escape').map(binding => {
       if (!binding.run) return binding;

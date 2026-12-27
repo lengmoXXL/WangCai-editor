@@ -31,6 +31,24 @@ const writeWithEx = async (page) => {
   await line.waitFor({ state: 'detached' });
 };
 
+test('typing a brace inserts its pair and Backspace removes it while empty', { timeout: 120000 }, () => withWindow('wangcai-editor-brackets', lists, async ({ home, page, errors }) => {
+  const line = 'const value = 1;';
+  const file = join(home, 'brackets.ts');
+  await showWritten(page, file, `${line}\n`, line);
+  await page.locator('.editor-code .cm-line').filter({ hasText: line }).click();
+  await page.keyboard.press('A');
+  await page.keyboard.type('{');
+  await until(async () => (await drawnLines(page))[0] === `${line}{}`);
+  await page.keyboard.type('x');
+  await until(async () => (await drawnLines(page))[0] === `${line}{x}`);
+  await page.keyboard.press('Backspace');
+  await until(async () => (await drawnLines(page))[0] === `${line}{}`);
+  await page.keyboard.press('Backspace');
+  await until(async () => (await drawnLines(page))[0] === line);
+  await page.keyboard.press('Escape');
+  assert.deepEqual(errors, []);
+}));
+
 test('an edit is written back on its own, and the header marks the wait', { timeout: 120000 }, () => withWindow('wangcai-editor-auto-save', lists, async ({ home, page, errors }) => {
   const file = join(home, 'edit.ts');
   await showWritten(page, file, keptBody, keptLine);

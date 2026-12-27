@@ -22,6 +22,7 @@ const referencesTitle = '引用';
 const implementationsTitle = '实现';
 const jumpServer = (mode) => serverFor('typescript', ['node', join(__dirname, 'lsp-jump-server.cjs'), mode]);
 const featuresServer = serverFor('typescript', ['node', join(__dirname, 'lsp-features-server.cjs')]);
+const wideCompletionServer = serverFor('typescript', ['node', join(__dirname, 'lsp-features-server.cjs'), 'wide-completion']);
 const pointServer = serverFor('typescript', ['node', join(__dirname, 'lsp-features-server.cjs'), 'point']);
 const slowSignatureServer = serverFor('typescript', ['node', join(__dirname, 'lsp-features-server.cjs'), 'slow-signature']);
 // What the jump stub logged so far, which is nothing until the server has been told about a file.
@@ -321,7 +322,7 @@ test('gD asks the server for a declaration while gT asks for a type definition',
   assert.deepEqual(errors, []);
 }));
 
-test('typing in insert mode completes names from the language server', { timeout: 120000 }, () => withWindow('wangcai-editor-completion', featuresServer, async ({ home, page, errors }) => {
+test('typing in insert mode completes names from the language server', { timeout: 120000 }, () => withWindow('wangcai-editor-completion', wideCompletionServer, async ({ home, page, errors }) => {
   const line = 'const result = ';
   const main = await openTs(home, page, `${line}\n`, line);
   await until(() => editorFocused(page));
@@ -330,8 +331,14 @@ test('typing in insert mode completes names from the language server', { timeout
   const popup = shownPanel(page).locator('.cm-tooltip-autocomplete');
   await popup.waitFor({ timeout: 15000 });
   await popup.getByText('answerValue', { exact: true }).waitFor();
-  await popup.locator('.cm-completionInfo').waitFor({ timeout: 15000 });
+  const info = popup.locator('.cm-completionInfo');
+  await info.waitFor({ timeout: 15000 });
   assert.equal(await popup.evaluate((element) => getComputedStyle(element).overflow), 'visible');
+  assert.match(await info.getAttribute('class'), /cm-completionInfo-(below|above)/);
+  const [listBox, infoBox] = await Promise.all([popup.boundingBox(), info.boundingBox()]);
+  const separate = infoBox.x >= listBox.x + listBox.width || infoBox.x + infoBox.width <= listBox.x
+    || infoBox.y >= listBox.y + listBox.height || infoBox.y + infoBox.height <= listBox.y;
+  assert.ok(separate, `completion info ${JSON.stringify(infoBox)} overlaps list ${JSON.stringify(listBox)}`);
   await page.keyboard.press('Enter');
   await codeShowing(shownPanel(page), `${line}answerValue`).waitFor();
   await page.keyboard.press('Escape');
@@ -430,6 +437,13 @@ test('Escape closes active completion together with signature help', { timeout: 
   await page.keyboard.type('va');
   const popup = panel.locator('.cm-tooltip-autocomplete');
   await popup.waitFor({ timeout: 15000 });
+  const info = popup.locator('.cm-completionInfo');
+  await info.waitFor({ timeout: 15000 });
+  assert.match(await info.getAttribute('class'), /cm-completionInfo-(left|right)/);
+  const [listBox, infoBox] = await Promise.all([popup.boundingBox(), info.boundingBox()]);
+  const separate = infoBox.x >= listBox.x + listBox.width || infoBox.x + infoBox.width <= listBox.x
+    || infoBox.y >= listBox.y + listBox.height || infoBox.y + infoBox.height <= listBox.y;
+  assert.ok(separate, `completion info ${JSON.stringify(infoBox)} overlaps list ${JSON.stringify(listBox)}`);
   await page.keyboard.press('Escape');
   await popup.waitFor({ state: 'detached' });
   await until(() => panel.locator('.cm-lsp-signature-tooltip').count().then(n => n === 0));
