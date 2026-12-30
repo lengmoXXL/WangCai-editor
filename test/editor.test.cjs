@@ -453,7 +453,7 @@ test('the cursor ask answers with the file and line the tab shows', { timeout: 1
   await until(() => editorFocused(page));
   await page.keyboard.press('G');
   await lineShown(page, 'const third');
-  const cursor = () => page.evaluate(() => window.wangcai.call('request', 'editor', 'cursor'));
+  const cursor = () => page.evaluate(() => window.wangcai.call('request', 'editor', 'status'));
   const last = { ...visitTo(code), line: 3, column: 1 };
   assert.deepEqual(await cursor(), last);
   await clickFile(page, { ...last, line: 9999 });

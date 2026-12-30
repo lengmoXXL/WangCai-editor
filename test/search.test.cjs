@@ -237,7 +237,7 @@ test('the search box finds files and text, and Enter opens what it found', { tim
   await search(page, `>${grepToken}`);
   await searchRow(page, `${basename(main)}:${grepRow}`).click();
   await landedOn(page, main, grepLine);
-  const cursor = await page.evaluate(() => window.wangcai.call('request', 'editor', 'cursor'));
+  const cursor = await page.evaluate(() => window.wangcai.call('request', 'editor', 'status'));
   assert.deepEqual(cursor.machine, machine);
   await clickFile(page, { type: 'file', machine: { ...machine, id: 'external-local' }, path: onlyFile });
   await waitForPath(shownPanel(page), onlyFile);
@@ -484,7 +484,7 @@ test('the flags after the separator narrow what a content search greps', { timeo
   assert.equal(await searchRow(page, 'two.md').count(), 0);
   await searchRow(page, 'mixed.md:4').click();
   await landedOn(page, mixed, `🐈 ${token}`);
-  const cursor = await page.evaluate(() => window.wangcai.call('request', 'editor', 'cursor'));
+  const cursor = await page.evaluate(() => window.wangcai.call('request', 'editor', 'status'));
   assert.deepEqual([cursor.line, cursor.column], [4, 4]);
   const encodingLike = join(docs, 'Enone');
   writeFileSync(encodingLike, '\uFEFFa\nx\nx\n');
@@ -494,7 +494,7 @@ test('the flags after the separator narrow what a content search greps', { timeo
   await search(page, '>a -- -E none -g Enone');
   await searchRow(page, 'Enone:1').click();
   await landedOn(page, encodingLike, 'a');
-  const first = await page.evaluate(() => window.wangcai.call('request', 'editor', 'cursor'));
+  const first = await page.evaluate(() => window.wangcai.call('request', 'editor', 'status'));
   assert.deepEqual([first.line, first.column], [1, 1]);
   await openSearch(page);
   await searchInput(page).fill(`>${token} -- -l -- '${one}'`);
@@ -523,7 +523,7 @@ test('accepting a file by Enter or click keeps the cursor and scroll reached in 
     await panel.locator('.cm-content').focus();
     await page.keyboard.type('80Gl');
     await until(async () => {
-      const cursor = await page.evaluate(() => window.wangcai.call('request', 'editor', 'cursor'));
+      const cursor = await page.evaluate(() => window.wangcai.call('request', 'editor', 'status'));
       return cursor?.line === 80 && cursor.column === 2;
     });
     await searchInput(page).click();

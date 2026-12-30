@@ -163,7 +163,7 @@ test('a failed refresh retains the editor and a later insertion maps its cursor 
   writeFileSync(file, 'external\nfirst\nXsecond\nlast\n');
   await refresh();
   await codeShowing(panel, 'external').waitFor();
-  const cursor = await page.evaluate(() => window.wangcai.call('request', 'editor', 'cursor'));
+  const cursor = await page.evaluate(() => window.wangcai.call('request', 'editor', 'status'));
   assert.equal(cursor.line, 3);
   await page.keyboard.press('u');
   await until(() => readFileSync(file, 'utf8') === 'external\nfirst\nsecond\nlast\n');

@@ -1292,7 +1292,7 @@ test('display-line movement stays on a wrapped heading above a collapsed table',
   await md(page, 'cm-md-table').waitFor();
   await codeContent(shownPanel(page)).focus();
   await page.keyboard.type('gg0gj');
-  const cursor = await page.evaluate(() => window.wangcai.call('request', 'editor', 'cursor'));
+  const cursor = await page.evaluate(() => window.wangcai.call('request', 'editor', 'status'));
   assert.equal(cursor.line, 1);
   assert.ok(cursor.column > 1);
   await page.keyboard.press('j');

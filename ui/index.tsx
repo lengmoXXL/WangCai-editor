@@ -679,15 +679,17 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
       { keys: '<C-i>', insert: true, run: () => { if (canStep(1)) step(1); } },
     ];
     const unbindKeys = bindKeys(container, keys, { ignore: (event) => event.defaultPrevented || writing(event.target) });
-    // Only the visible tab can answer the host’s cursor query.
-    const offCursor = context.ui.subscribe<{ nonce: number }>('cursor-query', ({ nonce }) => {
+    // Only the visible tab can answer the host’s status query.
+    const offStatus = context.ui.subscribe<{ nonce: number; workspaceId?: string }>('status-query', ({ nonce, workspaceId }) => {
+      if (workspaceId !== undefined && activeWorkspaceId !== workspaceId) return;
       const file = showing();
-      if (!file || file.type !== 'file' || !container.checkVisibility()) return;
-      void context.ui.request('cursor-reply', {
-        nonce, cursor: { type: 'file', machine: file.machine, path: file.path, line: file.line ?? 1, column: file.column ?? 1 },
+      const visible = workspaceId === undefined ? container.checkVisibility() : !container.hidden;
+      if (!file || file.type !== 'file' || !visible) return;
+      void context.ui.request('status-reply', {
+        nonce, file: { type: 'file', machine: file.machine, path: file.path, line: file.line ?? 1, column: file.column ?? 1 },
       }).catch((error: unknown) => {
         // The requester has its own timeout; log why this reply did not arrive.
-        context.log.warn(`Cursor reply: ${errorMessage(error)}`);
+        context.log.warn(`Status reply: ${errorMessage(error)}`);
       });
     });
     let renderedKey: string | undefined;
@@ -757,7 +759,7 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
     void context.global.publish('workspace:query', null)
       .catch((error: unknown) => context.notify.error(errorMessage(error)));
     pages.set(history, page);
-    return { onSelect: render, dispose: () => { scopeRequest++; offModes(); offCwd(); offWorkspace(); pages.delete(history); mounted.unmount(); unbindKeys(); offCursor(); } };
+    return { onSelect: render, dispose: () => { scopeRequest++; offModes(); offCwd(); offWorkspace(); pages.delete(history); mounted.unmount(); unbindKeys(); offStatus(); } };
   } });
 }
 

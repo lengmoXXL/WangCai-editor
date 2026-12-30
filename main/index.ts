@@ -51,18 +51,19 @@ export function activate(context: MainContext) {
     }),
   );
 
-  // Only the visible tab can answer a cursor query.
-  let cursorAsk = 0;
-  const cursorWaiters = new Map<number, (cursor: Cursor | undefined) => void>();
+  // Only the visible tab can answer a status query.
+  let statusAsk = 0;
+  const statusWaiters = new Map<number, (file: Cursor | undefined) => void>();
   handlers.push(
-    context.ui.handle('cursor-reply', ({ nonce, cursor }: { nonce: number; cursor?: Cursor }) => {
-      cursorWaiters.get(nonce)?.(cursor);
+    context.ui.handle('status-reply', ({ nonce, file }: { nonce: number; file?: Cursor }) => {
+      statusWaiters.get(nonce)?.(file);
     }),
-    context.ui.handle('cursor', () => new Promise<Cursor | undefined>((resolve) => {
-      const nonce = ++cursorAsk;
-      const timer = setTimeout(() => { cursorWaiters.delete(nonce); resolve(undefined); }, 500);
-      cursorWaiters.set(nonce, (cursor) => { clearTimeout(timer); cursorWaiters.delete(nonce); resolve(cursor); });
-      context.ui.publish('cursor-query', { nonce });
+    context.ui.handle('status', (request?: { workspaceId?: unknown }) => new Promise<Cursor | undefined>((resolve) => {
+      const nonce = ++statusAsk;
+      const timer = setTimeout(() => { statusWaiters.delete(nonce); resolve(undefined); }, 500);
+      statusWaiters.set(nonce, (file) => { clearTimeout(timer); statusWaiters.delete(nonce); resolve(file); });
+      const workspaceId = typeof request?.workspaceId === 'string' ? request.workspaceId : undefined;
+      context.ui.publish('status-query', workspaceId === undefined ? { nonce } : { nonce, workspaceId });
     })),
   );
   return async () => {
