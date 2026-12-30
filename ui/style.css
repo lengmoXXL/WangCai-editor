@@ -47,10 +47,26 @@
 a.cm-md-link { cursor: pointer; }
 /* The gutter's padding is the whole margin to the text and the page divider the whole margin on the other side, so a
    line's own padding goes: the text runs from the one to the other. The lines the preview pads as blocks of their own
-   — a code block and a quote — keep that padding, which lies inside the block rather than in either margin; their
+   — a code block, a quote and a callout — keep that padding, which lies inside the block rather than in either margin; their
    rules name the line class as well, since CodeMirror's own line padding would otherwise outrank them. */
-.cm-line:not(.cm-md-codeblock):not(.cm-md-quote) { padding: 0; }
+.cm-line:not(.cm-md-codeblock):not(.cm-md-quote):not(.cm-md-callout) { padding: 0; }
 .cm-editor .cm-line.cm-md-quote { border-left: 2px solid var(--wc-accent); padding: 0 0 0 8px; background: color-mix(in srgb, var(--wc-accent) 8%, transparent); color: var(--wc-muted); font-style: italic; }
+.cm-editor .cm-line.cm-md-callout { --callout-color: var(--wc-blue); border-left: 3px solid var(--callout-color); border-right: 1px solid color-mix(in srgb, var(--callout-color) 28%, var(--wc-border)); padding: 0 10px; background: color-mix(in srgb, var(--callout-color) 8%, transparent); color: var(--wc-foreground); font-style: normal; }
+.cm-editor .cm-line.cm-md-callout-abstract, .cm-editor .cm-line.cm-md-callout-info, .cm-editor .cm-line.cm-md-callout-tip { --callout-color: var(--wc-cyan); }
+.cm-editor .cm-line.cm-md-callout-success { --callout-color: var(--wc-green); }
+.cm-editor .cm-line.cm-md-callout-question { --callout-color: var(--wc-yellow); }
+.cm-editor .cm-line.cm-md-callout-warning { --callout-color: var(--status-orange); }
+.cm-editor .cm-line.cm-md-callout-failure, .cm-editor .cm-line.cm-md-callout-danger, .cm-editor .cm-line.cm-md-callout-bug { --callout-color: var(--wc-red); }
+.cm-editor .cm-line.cm-md-callout-example { --callout-color: var(--wc-magenta); }
+.cm-editor .cm-line.cm-md-callout-quote { --callout-color: var(--wc-muted); }
+.cm-editor .cm-line.cm-md-callout-first { padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--callout-color) 28%, var(--wc-border)); border-top-left-radius: 4px; border-top-right-radius: 4px; }
+.cm-editor .cm-line.cm-md-callout-last { padding-bottom: 7px; border-bottom: 1px solid color-mix(in srgb, var(--callout-color) 28%, var(--wc-border)); border-bottom-left-radius: 4px; border-bottom-right-radius: 4px; }
+.cm-editor .cm-line.cm-md-callout-head { padding-top: 6px; padding-bottom: 2px; color: var(--callout-color); font-weight: 600; }
+.cm-editor .cm-line.cm-md-callout-head.cm-md-callout-last { padding-bottom: 7px; }
+.cm-md-callout-heading { display: inline-flex; align-items: center; gap: 6px; margin-right: 4px; vertical-align: -2px; }
+.cm-md-callout-icon { display: inline-flex; flex: none; width: 14px; height: 14px; }
+.cm-md-callout-icon svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.cm-md-callout-label { font-weight: 600; }
 /* The box's rule is drawn over its lines, so the frame takes no room away from the code. */
 .cm-editor .cm-line.cm-md-codeblock { position: relative; background: var(--wc-overlay); padding: 0 12px; }
 .cm-editor .cm-line.cm-md-codeblock::before { content: ''; position: absolute; inset: 0; box-sizing: border-box; pointer-events: none; border-left: 1px solid var(--wc-border); border-right: 1px solid var(--wc-border); border-radius: inherit; }

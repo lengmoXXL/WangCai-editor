@@ -114,6 +114,92 @@ test('a markdown file opens rendered, and the caret line keeps its syntax', { ti
   assert.deepEqual(errors, []);
 }));
 
+test('Obsidian callouts render with typed styling, titles and hidden quote markers', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-callouts', lists, async ({ home, page, errors }) => {
+  const file = join(home, 'callouts.md');
+  const source = [
+    '# Callouts',
+    '',
+    '> [!NOTE]',
+    '> Callout body **bold**.',
+    '',
+    '> [!WARNING] Careful title',
+    '> Warning body',
+    '',
+    '> [!TIP]- Folded',
+    '> Folded body',
+    '',
+    '> [!todo]+',
+    '> Todo body',
+    '',
+    '> [!custom-type] Custom title',
+    '> Custom body',
+    '',
+    '> [!constructor] Constructor title',
+    '> Constructor body',
+    '',
+    '> [!NOTE] Outer with quote',
+    '> outer quote body',
+    '> > Nested quote body',
+    '',
+    '> [!WARNING] Outer callout',
+    '> > [!TIP] Inner callout',
+    '> > inner callout body',
+    '',
+    '- > [!TIP] List callout',
+    '  > List body',
+    '',
+    '> [!WARNING] Outer list callout',
+    '> outer list body',
+    '> - > [!TIP] Inner list callout',
+    '',
+    '> Normal quote',
+    '',
+    'tail',
+  ].join('\n');
+  await showWritten(page, file, source, 'tail');
+  const panel = shownPanel(page);
+  await lineBoxes(panel).filter({ hasText: /^tail$/ }).click();
+  await until(async () => (await md(page, 'cm-md-callout').count()) > 0);
+  assert.equal(await md(page, 'cm-md-callout').count(), 22);
+  for (const type of ['note', 'warning', 'tip', 'todo']) {
+    assert.ok(await md(page, `cm-md-callout-${type}`).count() > 0, type);
+  }
+  assert.equal(await md(page, 'cm-md-callout-last').count(), await md(page, 'cm-md-callout-first').count());
+  assert.deepEqual(await md(page, 'cm-md-callout-head').evaluateAll((lines) => lines.map((line) => line.innerText.replace(/\s+/g, ' ').trim())),
+    ['Note', 'Careful title', 'Folded', 'Todo', 'Custom title', 'Constructor title', 'Outer with quote', 'Outer callout', 'Inner callout', '• List callout', 'Outer list callout', '• Inner list callout']);
+  const innerListCalloutClass = await md(page, 'cm-md-callout-head').filter({ hasText: 'Inner list callout' }).getAttribute('class');
+  assert.ok(innerListCalloutClass.includes('cm-md-callout-tip') && !innerListCalloutClass.includes('cm-md-callout-warning'));
+  const outerListLast = await lineBoxes(panel).filter({ hasText: 'outer list body' }).getAttribute('class');
+  assert.ok(outerListLast.includes('cm-md-callout-last'));
+  const outerQuoteLast = await lineBoxes(panel).filter({ hasText: 'outer quote body' }).getAttribute('class');
+  assert.ok(outerQuoteLast.includes('cm-md-callout-last'));
+  const outerNestedHeader = await md(page, 'cm-md-callout-head').filter({ hasText: /^Outer callout$/ }).getAttribute('class');
+  assert.ok(outerNestedHeader.includes('cm-md-callout-first') && outerNestedHeader.includes('cm-md-callout-last'));
+  assert.ok(await md(page, 'cm-md-callout-note').filter({ hasText: 'Constructor title' }).locator('.cm-md-callout-heading svg').count() === 1);
+  assert.equal(await panel.locator('[class*="cm-md-callout-function"]').count(), 0);
+  const nestedQuote = lineBoxes(panel).filter({ hasText: 'Nested quote body' });
+  const nestedQuoteClass = await nestedQuote.getAttribute('class');
+  assert.ok(nestedQuoteClass.includes('cm-md-quote') && !nestedQuoteClass.includes('cm-md-callout'));
+  const innerCallout = md(page, 'cm-md-callout-head').filter({ hasText: 'Inner callout' });
+  const innerCalloutClass = await innerCallout.getAttribute('class');
+  assert.ok(innerCalloutClass.includes('cm-md-callout-tip') && !innerCalloutClass.includes('cm-md-callout-warning'));
+  const calloutText = await md(page, 'cm-md-callout').evaluateAll((lines) => lines.map((line) => line.innerText));
+  assert.ok(calloutText.some((text) => text.includes('Callout body bold.')));
+  assert.ok(calloutText.some((text) => text.includes('Warning body')));
+  assert.ok(calloutText.some((text) => text.includes('Folded body')));
+  assert.ok(calloutText.some((text) => text.includes('Todo body')));
+  assert.ok(calloutText.some((text) => text.includes('Custom body')));
+  assert.ok(calloutText.some((text) => text.includes('List body')));
+  assert.ok(calloutText.some((text) => text.includes('outer list body')));
+  assert.ok(calloutText.every((text) => !text.includes('[!') && !text.includes('>')));
+  assert.ok(await md(page, 'cm-md-callout-note').filter({ hasText: 'Custom title' }).count() === 1);
+  assert.ok(await md(page, 'cm-md-bold').count() > 0);
+  assert.deepEqual(await md(page, 'cm-md-quote').evaluateAll((lines) => lines.map((line) => line.innerText)), ['Nested quote body', 'Normal quote']);
+  await lineBoxes(panel).nth(3).click();
+  await until(async () => (await lineBoxes(panel).nth(3).innerText()).includes('> Callout body'));
+  assert.deepEqual(errors, []);
+}));
+
 test('Enter continues Markdown lists in the preview and the source view', { timeout: 120000 }, () => withWindow('wangcai-editor-list-enter', lists, async ({ home, page, errors }) => {
   const file = join(home, 'lists.md');
   await showWritten(page, file, '# Tasks\n\n- first item\n- [x] completed task\n- [/] in progress\n\n```yaml\n- name: sample\n```\n', 'first item');

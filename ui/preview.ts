@@ -28,6 +28,50 @@ const wikiParts = (inner: string) => {
 // Short documents fill the pane even when an image grows. A theme change forces CodeMirror to measure individual lines.
 const imageLayout = new Compartment();
 const imageTheme = EditorView.theme({});
+const calloutAliases: Record<string, string> = {
+  note: 'note', abstract: 'abstract', summary: 'abstract', tldr: 'abstract', info: 'info', todo: 'todo',
+  tip: 'tip', hint: 'tip', important: 'tip', success: 'success', check: 'success', done: 'success',
+  question: 'question', help: 'question', faq: 'question', warning: 'warning', caution: 'warning',
+  attention: 'warning', failure: 'failure', fail: 'failure', missing: 'failure', danger: 'danger',
+  error: 'danger', bug: 'bug', example: 'example', quote: 'quote', cite: 'quote',
+};
+const calloutIcons: Record<string, string> = {
+  note: '<circle cx="12" cy="12" r="9"/><path d="M12 10v6"/><path d="M12 7h.01"/>',
+  abstract: '<rect x="5" y="4" width="14" height="16" rx="2"/><path d="M8 9h8M8 13h6M8 17h4"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 10v6"/><path d="M12 7h.01"/>',
+  todo: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12h8"/>',
+  tip: '<path d="M9 18h6"/><path d="M10 21h4"/><path d="M8.5 14a6 6 0 1 1 7 0c-.7.6-1.5 1.4-1.5 2h-4c0-.6-.8-1.4-1.5-2Z"/>',
+  success: '<circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/>',
+  question: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4.2 1.8c-.9.8-1.7 1.3-1.7 2.7"/><path d="M12 17h.01"/>',
+  warning: '<path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  failure: '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',
+  danger: '<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8Z"/><path d="M12 8v5"/><path d="M12 17h.01"/>',
+  bug: '<rect x="8" y="7" width="8" height="12" rx="4"/><path d="M9 11H4m11 0h5M9 16H5m10 0h4M10 7 8 4m6 3 2-3"/>',
+  example: '<path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/><path d="m13 5-2 14"/>',
+  quote: '<path d="M9 7H5v5h4v-2c0 2-1.5 3.2-3 4"/><path d="M19 7h-4v5h4v-2c0 2-1.5 3.2-3 4"/>',
+};
+
+class CalloutHeadingWidget extends WidgetType {
+  constructor(readonly canonical: string, readonly label?: string) { super(); }
+  toDOM() {
+    const el = document.createElement('span');
+    el.className = 'cm-md-callout-heading';
+    const icon = document.createElement('span');
+    icon.className = 'cm-md-callout-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.innerHTML = `<svg viewBox="0 0 24 24">${calloutIcons[this.canonical]}</svg>`;
+    el.append(icon);
+    if (this.label) {
+      const label = document.createElement('span');
+      label.className = 'cm-md-callout-label';
+      label.textContent = this.label;
+      el.append(label);
+    }
+    return el;
+  }
+  eq(other: CalloutHeadingWidget) { return other.canonical === this.canonical && other.label === this.label; }
+}
+
 class RuleWidget extends WidgetType {
   toDOM() {
     const el = document.createElement('div');
@@ -427,8 +471,8 @@ const savedReferences = new WeakMap<ReturnType<typeof syntaxTree>, Map<string, s
 const referenceKey = (label: string) => label.replace(/[\t\n\r ]+/g, ' ').replace(/^ | $/g, '').toLowerCase().toUpperCase();
 
 const columnsFrom = (text: string, start: number) => columnAt(text, text.length) - columnAt(text, start);
-const quoteEnd = (text: string, depth: number) => {
-  let at = 0;
+const quoteEnd = (text: string, depth: number, start = 0) => {
+  let at = start;
   for (let i = 0; i < depth; i += 1) {
     const marker = /^[ \t]*>[\t ]?/.exec(text.slice(at));
     if (!marker) break;
@@ -612,7 +656,52 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
       if (name === 'Blockquote') {
         const first = doc.lineAt(from).number;
         const last = doc.lineAt(to).number;
-        for (let l = first; l <= last; l += 1) if (!codeLines.has(l)) line(doc.line(l).from, 'cm-md-quote');
+        let depth = 1;
+        for (let parent = node.node.parent; parent; parent = parent.parent) if (parent.name === 'Blockquote') depth += 1;
+        const nested = new Set<number>();
+        const pending: SyntaxNode[] = [];
+        for (let child = node.node.firstChild; child; child = child.nextSibling) pending.push(child);
+        while (pending.length) {
+          const child = pending.pop()!;
+          if (child.name === 'Blockquote') {
+            const firstNested = doc.lineAt(child.from).number;
+            const lastNested = doc.lineAt(Math.max(child.from, child.to - 1)).number;
+            for (let l = firstNested; l <= lastNested; l += 1) nested.add(l);
+            continue;
+          }
+          for (let grand = child.firstChild; grand; grand = grand.nextSibling) pending.push(grand);
+        }
+        const firstRow = doc.line(first);
+        const prefixLength = quoteEnd(firstRow.text, depth, Math.max(0, Math.min(firstRow.text.length, from - firstRow.from)));
+        const rest = firstRow.text.slice(prefixLength);
+        const header = !codeLines.has(first) ? /^[ \t]*\[!([A-Za-z][\w-]*)\]([+-]?)/.exec(rest) : null;
+        if (header && (header[0].length === rest.length || /^[ \t]/.test(rest.slice(header[0].length)))) {
+          const type = header[1].toLowerCase();
+          const canonical = Object.hasOwn(calloutAliases, type) ? calloutAliases[type] : 'note';
+          const markerLength = 2 + header[1].length + 1 + header[2].length;
+          const markerStart = firstRow.from + prefixLength + header[0].length - markerLength;
+          const markerEnd = markerStart + markerLength;
+          const after = rest.slice(header[0].length);
+          const titleOffset = after.search(/[^\t ]/);
+          const title = titleOffset < 0 ? undefined : after.slice(titleOffset).trimEnd();
+          const titleStart = titleOffset < 0 ? undefined : firstRow.from + prefixLength + header[0].length + titleOffset;
+          const contentStart = firstRow.from + prefixLength;
+          if (revealed(firstRow.from, firstRow.to)) mark(markerStart, markerEnd, 'cm-md-syntax');
+          else replace(contentStart, titleStart ?? firstRow.to, new CalloutHeadingWidget(canonical, title ? undefined : type.charAt(0).toUpperCase() + type.slice(1)));
+          const styled: ReturnType<Text['line']>[] = [];
+          for (let l = first; l <= last; l += 1) {
+            if (codeLines.has(l) || (l !== first && nested.has(l))) continue;
+            styled.push(doc.line(l));
+          }
+          for (let i = 0; i < styled.length; i += 1) {
+            let cls = `cm-md-callout cm-md-callout-${canonical}`;
+            if (i === 0) cls += ' cm-md-callout-head cm-md-callout-first';
+            if (i === styled.length - 1) cls += ' cm-md-callout-last';
+            line(styled[i].from, cls);
+          }
+          return;
+        }
+        for (let l = first; l <= last; l += 1) if (!codeLines.has(l) && !nested.has(l)) line(doc.line(l).from, 'cm-md-quote');
         return;
       }
       // A code block reads as raw source while the caret or a selection rests anywhere in it. Outside, every form draws
