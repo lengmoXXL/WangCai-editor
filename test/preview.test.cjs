@@ -1459,8 +1459,11 @@ test('wiki links read as Obsidian shows them, and an embed draws its picture at 
   mkdirSync(join(home, 'notes', 'Dir'), { recursive: true });
   writeFileSync(join(home, 'notes', 'Dir.md'), '# Dir\n\ntext\n');
   writeFileSync(join(home, 'notes', '100%.png'), pngOf(8, 8, [2, 4, 8]));
+  const rootShared = join(home, 'Shared.md');
+  writeFileSync(rootShared, '# Root Shared\n');
+  writeFileSync(join(home, 'notes', 'Shared.md'), '# Nested Shared\n');
   const file = join(home, 'notes', 'note.md');
-  const source = '# Note\n\nsee [[Other]] and [[Other.md|alias]] and [[Other#Head]]\n\nurl [[www.example]] and [[Other|www.example]] and [[<https://x.com>]]\n\nref ![alt][label] and ![[alt][label]] and [[text](https://x.com)]\n\nopaque [code `[[a]]` and www.example](https://x.com) and [[`a`]]\n\nempty [[Other|]] and folder [[Dir]]\n\nself [[#Self]] and degenerate [[Other##]]\n\nname [[Hidden]] and lower [[hidden]] and block [[Other#^blk]]\n\n![[pic.png]]\n\n![[pic.png|40]]\n\n![[100%.png]]\n\nescaped \\[[no]] and `[[code]]`\n\n```ts\n[[incode]] \\[[esc]]\n```\n\n<div>\n[[inhtml]]\n</div>\n\n## Self\n\ntail\n';
+  const source = '# Note\n\nsee [[Other]] and [[Other.md|alias]] and [[Other#Head]]\n\nurl [[www.example]] and [[Other|www.example]] and [[<https://x.com>]]\n\nref ![alt][label] and ![[alt][label]] and [[text](https://x.com)]\n\nopaque [code `[[a]]` and www.example](https://x.com) and [[`a`]]\n\nempty [[Other|]] and folder [[Dir]]\n\nself [[#Self]] and degenerate [[Other##]]\n\nname [[Hidden]] and lower [[hidden]] and block [[Other#^blk]]\n\n![[pic.png]]\n\n![[pic.png|40]]\n\n![[100%.png]]\n\nescaped \\[[no]] and `[[code]]`\n\n```ts\n[[incode]] \\[[esc]]\n```\n\n<div>\n[[inhtml]]\n</div>\n\n## Self\n\nroot [[Shared]]\n\ntail\n';
   await showWritten(page, file, source, 'tail');
   const panel = shownPanel(page);
   await until(async () => (await panel.locator('.cm-md-image img').count()) === 3 && loadedPicture(page), { timeout: 30000 });
@@ -1484,6 +1487,7 @@ test('wiki links read as Obsidian shows them, and an embed draws its picture at 
     { text: 'Hidden', target: 'Hidden', subpath: undefined },
     { text: 'hidden', target: 'hidden', subpath: undefined },
     { text: 'Other > ^blk', target: 'Other', subpath: '^blk' },
+    { text: 'Shared', target: 'Shared', subpath: undefined },
   ]);
   assert.deepEqual(drawn.widths, [null, '40px', null]);
   // An escaped span and a code span keep their brackets; the fence keeps its own.
@@ -1511,7 +1515,7 @@ test('wiki links read as Obsidian shows them, and an embed draws its picture at 
   await landedOn(page, other, '# Other');
   await backButton(page).click();
   await waitForPath(panel, file);
-  // A name the path does not name is found anywhere in the vault, shortest path first, case-insensitively.
+  // A name the path does not name is found anywhere in the workspace, shortest path first, case-insensitively.
   await panel.locator('.cm-md-wiki').nth(10).click();
   await landedOn(page, hidden, '# Hidden');
   await backButton(page).click();
@@ -1523,6 +1527,11 @@ test('wiki links read as Obsidian shows them, and an embed draws its picture at 
   // A block reference lands on the line carrying its id.
   await panel.locator('.cm-md-wiki').nth(12).click();
   await landedOn(page, other, 'text ^blk');
+  await backButton(page).click();
+  await waitForPath(panel, file);
+  // A relative wiki target resolves from the workspace root, not the note's directory.
+  await panel.locator('.cm-md-wiki').nth(13).click();
+  await landedOn(page, rootShared, '# Root Shared');
   await backButton(page).click();
   await waitForPath(panel, file);
   // The caret's line keeps the source, brackets and all.

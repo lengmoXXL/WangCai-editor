@@ -25,7 +25,7 @@ const reporting = () => {
 test('symbol requests wait for a pending open and finish as soon as it reports no server', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const reply = Promise.withResolvers();
-  const file = { machine: { id: 'local' }, path: '/work/config.json', language: 'json' };
+  const file = { machine: { id: 'local' }, path: '/work/config.json', language: 'json', workspace: '/work' };
   const services = new LanguageServices({ ...reporting(), ui: { subscribe() { return () => {}; }, request() { return reply.promise; } } }, () => [file]);
   try {
     const opening = services.open(file);
@@ -45,7 +45,7 @@ test('symbol requests wait for a pending open and finish as soon as it reports n
 for (const phase of ['initialization', 'request', 'retry delay']) test(`pending queries finish on exit during ${phase}`, async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const opening = Promise.withResolvers(), handlers = new Map(), requests = [];
-  const file = { machine: { id: 'local' }, path: '/work/file.c', language: 'c' };
+  const file = { machine: { id: 'local' }, path: '/work/file.c', language: 'c', workspace: '/work' };
   const info = { session: 'project', generation: 1, root: '/work', server: 'clangd' };
   const services = new LanguageServices({ ...reporting(), ui: {
     subscribe(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); },
@@ -84,7 +84,7 @@ for (const phase of ['initialization', 'request', 'retry delay']) test(`pending 
 test('a definition in the same file is answered from the first response', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const handlers = new Map(), requests = [];
-  const file = { machine: { id: 'local' }, path: '/work/file.c', language: 'c' };
+  const file = { machine: { id: 'local' }, path: '/work/file.c', language: 'c', workspace: '/work' };
   const info = { session: 'project', generation: 1, root: '/work', server: 'clice' };
   const target = { uri: 'file:///work/file.c', range: { start: { line: 4, character: 2 }, end: { line: 4, character: 9 } } };
   const services = new LanguageServices({ ...reporting(), ui: {
@@ -123,8 +123,22 @@ test('disabled and unsupported languages skip the machine connection', async t =
   try {
     const open = handlers.get('lsp-open');
     for (const [language, path] of [['python', '/work/main.py'], ['css', '/work/site.css']]) {
-      assert.equal(await open({ machine: { id: 'local' }, path, language, owner: 'test-window' }), null);
+      assert.equal(await open({ machine: { id: 'local' }, path, language, workspace: '/work', owner: 'test-window' }), null);
     }
+    assert.equal(connect.mock.callCount(), 0);
+  } finally { await dispose(); }
+});
+
+test('an enabled language without a workspace starts no server', async t => {
+  const handlers = new Map();
+  const connect = t.mock.fn();
+  const dispose = activate({
+    host: { config: {}, dataDirectory },
+    ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
+    connect,
+  });
+  try {
+    assert.equal(await handlers.get('lsp-open')({ machine: { id: 'local' }, path: '/work/main.rs', language: 'rust', owner: 'test-window' }), null);
     assert.equal(connect.mock.callCount(), 0);
   } finally { await dispose(); }
 });
@@ -137,7 +151,7 @@ test('restarting Python rechecks its configured executables after uninstall', as
     ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
     async connect() { return {
       disconnect() {}, onState(fn) { fn({ status: 'connected' }); return () => {}; },
-      fs: { async stat(path) { return path === '/work/.git' ? { isDirectory: true } : null; } },
+      fs: { async stat() { return null; } },
       subprocess: {
         async exec(_program, args) {
           const name = args.at(-1);
@@ -149,7 +163,7 @@ test('restarting Python rechecks its configured executables after uninstall', as
     }; },
   });
   try {
-    const file = { machine: { id: 'local' }, path: '/work/file.py', language: 'python' };
+    const file = { machine: { id: 'local' }, path: '/work/file.py', language: 'python', workspace: '/work' };
     const open = (options) => handlers.get('lsp-open')({ ...options, owner: 'test-window' });
     const first = await open(file);
     await handlers.get('lsp-close')(first);
@@ -169,7 +183,7 @@ test('relative and absolute spellings of one project command share a server', as
     ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
     async connect() { return {
       disconnect() {}, onState(fn) { fn({ status: 'connected' }); return () => {}; },
-      fs: { async stat(path) { return path === '/project/.git' ? { isDirectory: true } : null; } },
+      fs: { async stat() { return null; } },
       subprocess: {
         async exec(_program, args) { return { code: 0, stdout: Buffer.from(`/bin\0${args.at(-1)}\n`) }; },
         async spawn() { return { id: String(++spawned) }; },
@@ -180,7 +194,7 @@ test('relative and absolute spellings of one project command share a server', as
   try {
     const open = handlers.get('lsp-open');
     const [c, cpp] = await Promise.all(['c', 'cpp'].map(language =>
-      open({ machine: { id: 'local' }, path: `/project/src/main.${language}`, language, owner: 'test-window' })));
+      open({ machine: { id: 'local' }, path: `/project/src/main.${language}`, language, workspace: '/project', owner: 'test-window' })));
     assert.equal(c.generation, cpp.generation);
     assert.equal(spawned, 1);
   } finally { await dispose(); }
@@ -194,7 +208,7 @@ test('windows with separate tokens get their own server process for the same pro
     ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
     async connect() { return {
       disconnect() {}, onState(fn) { fn({ status: 'connected' }); return () => {}; },
-      fs: { async stat(path) { return path === '/project/.git' ? { isDirectory: true } : null; } },
+      fs: { async stat() { return null; } },
       subprocess: {
         async exec(_program, args) { return { code: 0, stdout: Buffer.from(`/bin\0${args.at(-1)}\n`) }; },
         async spawn() { return { id: String(++spawned) }; },
@@ -204,7 +218,7 @@ test('windows with separate tokens get their own server process for the same pro
   });
   try {
     const open = handlers.get('lsp-open');
-    const file = { machine: { id: 'local' }, path: '/project/src/main.c', language: 'c' };
+    const file = { machine: { id: 'local' }, path: '/project/src/main.c', language: 'c', workspace: '/project' };
     const first = await open({ ...file, owner: 'one' });
     const same = await open({ ...file, owner: 'one' });
     const other = await open({ ...file, owner: 'two' });
@@ -215,7 +229,7 @@ test('windows with separate tokens get their own server process for the same pro
 });
 
 test('each window sends its own token when opening a language server', async () => {
-  const file = { machine: { id: 'local' }, path: '/work/file.ts', language: 'typescript' };
+  const file = { machine: { id: 'local' }, path: '/work/file.ts', language: 'typescript', workspace: '/work' };
   const other = { ...file, path: '/work/other.ts' };
   const owners = [];
   const make = () => new LanguageServices({ ...reporting(), ui: {
@@ -265,7 +279,7 @@ test('a server whose stream is unavailable is closed before a replacement starts
     async connect() { references++; return connection; },
   });
   const open = (options) => handlers.get('lsp-open')({ ...options, owner: 'test-window' });
-  const file = { machine: { id: 'local' }, path: '/project/test.c', language: 'c' };
+  const file = { machine: { id: 'local' }, path: '/project/test.c', language: 'c', workspace: '/project' };
   try {
     await assert.rejects(open(file), /connection lost/);
     const replacement = open(file);
@@ -314,7 +328,7 @@ test('a process already dead at attach uses the three restart attempts', async t
       },
     }; },
   });
-  const file = { machine: { id: 'local' }, path: '/work/test.c', language: 'c' };
+  const file = { machine: { id: 'local' }, path: '/work/test.c', language: 'c', workspace: '/work' };
   const services = new LanguageServices({ ...report, ui }, () => [file]);
   try {
     await services.open(file);
@@ -335,7 +349,7 @@ for (const order of ['before', 'after']) test(`the old exit delivered ${order} t
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const handlers = new Map(), listeners = new Map(), live = new Map(), writes = [];
   const started = Promise.withResolvers(), reply = Promise.withResolvers();
-  const first = { machine: { id: 'local' }, path: '/work/a.c', language: 'c' };
+  const first = { machine: { id: 'local' }, path: '/work/a.c', language: 'c', workspace: '/work' };
   const second = { ...first, path: '/work/b.c' };
   let serial = 0, oldExit;
   const ui = {
@@ -391,7 +405,7 @@ for (const order of ['before', 'after']) test(`the old exit delivered ${order} t
 for (const [uptime, extraTries] of [[29_999, 0], [30_000, 3]]) test(`an exhausted server earns ${extraTries} new attempts after ${uptime} ms of uptime`, async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000 });
   const listeners = new Map();
-  const file = { machine: { id: 'local' }, path: '/work/file.c', language: 'c' };
+  const file = { machine: { id: 'local' }, path: '/work/file.c', language: 'c', workspace: '/work' };
   const info = { session: 'project', root: '/work', server: 'clangd' };
   let starts = 0;
   const services = new LanguageServices({ ...reporting(), ui: {
@@ -431,7 +445,7 @@ for (const [uptime, extraTries] of [[29_999, 0], [30_000, 3]]) test(`an exhauste
 test('reopening a project during backoff gets its own three restart attempts', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const opens = [];
-  const file = { machine: { id: 'local' }, path: '/work/first.c', language: 'c' };
+  const file = { machine: { id: 'local' }, path: '/work/first.c', language: 'c', workspace: '/work' };
   const second = { ...file, path: '/work/second.c' };
   let shown = [file];
   const services = new LanguageServices({ ...reporting(), ui: {
@@ -457,68 +471,54 @@ test('reopening a project during backoff gets its own three restart attempts', a
   } finally { services.dispose(); }
 });
 
-for (const mode of ['automatic', 'manual']) test(`${mode} restart resolves new roots for each file that shared the old server`, async t => {
+for (const mode of ['automatic', 'manual']) test(`${mode} restart reopens files using their workspace roots`, async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const listeners = new Map(), closes = [], opens = [];
-  const outer = { machine: { id: 'local' }, path: '/work/a.c', language: 'c' };
-  const inner = { ...outer, path: '/work/sub/b.c' };
+  const outer = { machine: { id: 'local' }, path: '/work/a.c', language: 'c', workspace: '/work' };
+  const inner = { ...outer, path: '/work/sub/b.c', workspace: '/work/sub' };
   const unavailable = { ...inner, path: '/work/sub/c.c' };
-  const visited = { ...outer, path: '/work/sub/visited.c' };
-  let shown = [visited];
-  let nested = false;
-  let fail = true;
+  let fail = false, nestedGeneration = 1;
   const services = new LanguageServices({ ...reporting(), ui: {
     subscribe(name, fn) { listeners.set(name, fn); return () => listeners.delete(name); },
     async request(name, params) {
       if (name === 'lsp-close') closes.push(params.session);
       if (name === 'lsp-open') {
         opens.push(params.path);
-        if (nested && fail && params.path === unavailable.path) throw new Error('nested launch failed');
-        const root = nested && params.path.startsWith('/work/sub/') ? '/work/sub' : '/work';
-        return { session: root, generation: !nested ? 1 : root === '/work' ? 2 : 3, root, server: 'clangd' };
+        if (fail && params.path === unavailable.path) throw new Error('nested launch failed');
+        const root = params.workspace;
+        return { session: root, generation: root === '/work/sub' ? nestedGeneration : 1, root, server: 'clangd' };
       }
     },
-  } }, () => shown);
+  } }, () => [outer, inner, unavailable]);
   try {
-    await services.open(visited);
-    shown = [outer, inner, unavailable];
     await services.open(outer);
     await services.open(inner);
     await services.open(unavailable);
     opens.length = 0;
-    nested = true;
+    closes.length = 0;
+    fail = true;
+    nestedGeneration = 2;
     if (mode === 'manual') await services.restart(inner);
     else {
-      listeners.get('lsp-exit')({ session: '/work', generation: 1, code: 1 });
+      listeners.get('lsp-exit')({ session: '/work/sub', generation: 1, code: 1 });
       await new Promise(setImmediate);
       await advanceClock(t, 1000);
     }
     assert.equal(services.session(outer)?.info.root, '/work');
     assert.equal(services.session(inner)?.info.root, '/work/sub');
-    assert.deepEqual(opens.sort(), [outer.path, inner.path, unavailable.path]);
+    assert.deepEqual(opens.sort(), [inner.path, unavailable.path]);
+    assert.deepEqual(closes, mode === 'manual' ? ['/work/sub'] : []);
     assert.equal(services.session(unavailable), undefined);
-    if (mode === 'manual') {
-      assert.equal(services.status(unavailable).error, 'nested launch failed');
-      fail = false;
-      await services.restart(unavailable);
-      assert.deepEqual(closes, ['/work']);
-    } else {
-      shown = [inner, unavailable];
-      await services.closeUnused();
-      assert.deepEqual(closes, ['/work']);
-      await advanceClock(t, 3000);
-      assert.deepEqual(opens.slice(3), [unavailable.path]);
-      fail = false;
-      await advanceClock(t, 7000);
-      assert.deepEqual(opens.slice(3), [unavailable.path, unavailable.path]);
-    }
+    if (mode === 'manual') assert.equal(services.status(unavailable).error, 'nested launch failed');
+    fail = false;
+    await services.restart(unavailable);
     assert.equal(services.session(unavailable)?.info.root, '/work/sub');
   } finally { services.dispose(); }
 });
 
 for (const healthy of [false, true]) test(`a replacement that exits during an outstanding retry gets ${healthy ? 'three fresh' : 'its remaining'} attempts`, async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10000 });
-  const first = { machine: { id: 'local' }, path: '/work/a.c', language: 'c' };
+  const first = { machine: { id: 'local' }, path: '/work/a.c', language: 'c', workspace: '/work' };
   const second = { ...first, path: '/work/b.c' };
   const info = { session: 'project', root: '/work', server: 'clangd' };
   const pending = Promise.withResolvers(), listeners = new Map(), opens = [];
@@ -564,9 +564,9 @@ for (const healthy of [false, true]) test(`a replacement that exits during an ou
   } finally { services.dispose(); }
 });
 
-test('an old open response cannot reclaim a file after the tab reopens it in a nested project', async t => {
+test('an old open response cannot reclaim a file after the tab reopens it under another workspace root', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const file = { machine: { id: 'local' }, path: '/work/sub/a.c', language: 'c' };
+  const file = { machine: { id: 'local' }, path: '/work/sub/a.c', language: 'c', workspace: '/work' };
   const pending = Promise.withResolvers(), closes = [];
   let shown = [file], nested = false;
   const services = new LanguageServices({ ...reporting(), ui: {
@@ -582,7 +582,7 @@ test('an old open response cannot reclaim a file after the tab reopens it in a n
     await services.closeUnused();
     shown = [file];
     nested = true;
-    await services.open(file);
+    await services.open({ ...file, workspace: '/work/sub' });
     pending.resolve({ session: 'outer', generation: 1, root: '/work', server: 'clangd' });
     await earlier;
     assert.equal(services.session(file)?.info.root, '/work/sub');
@@ -592,7 +592,7 @@ test('an old open response cannot reclaim a file after the tab reopens it in a n
 
 test('a live initialization timeout is said on a card and kept as the status error', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const file = { machine: { id: 'local' }, path: '/work/test.c', language: 'c' };
+  const file = { machine: { id: 'local' }, path: '/work/test.c', language: 'c', workspace: '/work' };
   const report = reporting();
   const services = new LanguageServices({ ...report, ui: {
     subscribe() { return () => {}; },
@@ -611,7 +611,7 @@ test('a live initialization timeout is said on a card and kept as the status err
 
 test('a refused write keeps its reason on the status until the transport is confirmed', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const file = { machine: { id: 'local' }, path: '/work/test.c', language: 'c' };
+  const file = { machine: { id: 'local' }, path: '/work/test.c', language: 'c', workspace: '/work' };
   const report = reporting();
   const listeners = new Map();
   const info = { session: 'project', generation: 1, root: '/work', server: 'clangd' };
@@ -646,8 +646,8 @@ test('closing the last tab retires a server whose initial open is still pending'
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const reply = Promise.withResolvers();
   const calls = [];
-  const online = { machine: { id: 'local' }, path: '/online.c', language: 'c' };
-  const file = { machine: { id: 'remote' }, path: '/project/a.c', language: 'c' };
+  const online = { machine: { id: 'local' }, path: '/online.c', language: 'c', workspace: '/' };
+  const file = { machine: { id: 'remote' }, path: '/project/a.c', language: 'c', workspace: '/project' };
   let shown = [online, file];
   const services = new LanguageServices({ ...reporting(), ui: {
     subscribe() { return () => {}; },
@@ -677,7 +677,7 @@ test('closing the last tab retires a server whose initial open is still pending'
 
 test('closing another workspace retains a project while its replacement file is still being read', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const first = { machine: { id: 'local' }, path: '/work/a.c', language: 'c' };
+  const first = { machine: { id: 'local' }, path: '/work/a.c', language: 'c', workspace: '/work' };
   const next = { ...first, path: '/work/b.c' };
   const other = { ...first, machine: { id: 'remote' } };
   let shown = [first, other];

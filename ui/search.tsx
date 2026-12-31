@@ -44,7 +44,7 @@ const rgQuery = (query: string) => {
   return { flags, needle: query.slice(0, split.index).trim() };
 };
 
-export function Search({ context, services, visited, workspace, workspaceLoading, visitedReady, peek, navigate, close }: { context: UiContext; services?: LanguageServices; visited?: HistoryEntry; workspace: FileClick; workspaceLoading?: boolean; visitedReady: boolean; peek: (file: FileClick) => void; navigate: (file: FileClick) => void; close: () => void }) {
+export function Search({ context, services, visited, workspace, lspWorkspace, workspaceLoading, visitedReady, peek, navigate, close }: { context: UiContext; services?: LanguageServices; visited?: HistoryEntry; workspace: FileClick; lspWorkspace?: FileClick; workspaceLoading?: boolean; visitedReady: boolean; peek: (file: FileClick) => void; navigate: (file: FileClick) => void; close: () => void }) {
   const [query, setQuery] = useState('');
   // Opening the picker must keep the current file visible until a row is selected.
   const [chosen, setChosen] = useState<string>();
@@ -102,9 +102,10 @@ export function Search({ context, services, visited, workspace, workspaceLoading
   }, [grepRequest, context]);
   useEffect(() => {
     if (mode !== 'symbols' || !visited) return;
+    if (workspaceLoading) { setSymbols(undefined); return; }
     // A cross-file preview drops the visited file from the ones a server is kept for. Show it again before asking for its symbols.
     if (!visitedReady) { peek(visited); setSymbols(undefined); return; }
-    const options = services && serviceFor(visited);
+    const options = services && lspWorkspace && serviceFor(visited, lspWorkspace);
     setSymbolsFailed(false);
     if (!options) { setSymbols([]); return; }
     let alive = true;
@@ -118,7 +119,7 @@ export function Search({ context, services, visited, workspace, workspaceLoading
         context.notify.error('搜索失败');
       });
     return () => { alive = false; };
-  }, [mode, services, visitedReady, peek, visited, context, language]);
+  }, [mode, services, visitedReady, peek, visited, context, language, lspWorkspace, workspaceLoading]);
   const { rows, answered } = useMemo(() => {
     const capped = (answered: boolean, drawn: SearchRow[]) => ({ answered, rows: drawn.slice(0, rowLimit) });
     const prefix = directory.endsWith('/') ? directory : `${directory}/`;

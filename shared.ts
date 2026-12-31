@@ -72,8 +72,7 @@ type Font = { family: string; size: number; lineHeight?: number };
 type MarkdownFontSize = { size: number; codeSize: number };
 type ServerOverride = {
   command?: string[];
-  markers?: string[];
-  // The project root, relative to the workspace (to the file's directory without one) or absolute.
+  // The project root, relative to the workspace directory or absolute.
   root?: string;
   env?: Record<string, string>;
   // Path globs that get no server: `*` stays inside one segment, `**` crosses them, and a directory covers what is under it.

@@ -1,24 +1,21 @@
 import { posix } from 'node:path';
 import type { MachineConnection, Process } from '@lengmoxxl/sdk';
 import type { MainContext } from '@lengmoxxl/sdk/channel';
-import { findRoot, locate, type machineAccess } from './machines';
+import { locate, type machineAccess } from './machines';
 import { errorMessage, machineKey, type LspOpenOptions, type LspProcess, type LspData, type LspSession, type Settings } from '../shared';
 
-type LanguageServer = { commands: string[][]; markers: string[] };
-
-const typescript = { commands: [['typescript-language-server', '--stdio']], markers: ['tsconfig.json', 'jsconfig.json', 'package.json'] };
-const clangd = { commands: [['clangd']], markers: ['compile_commands.json', '.clangd', 'CMakeLists.txt'] };
-const jvmMarkers = ['pom.xml', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts'];
-const languageServers: Record<string, LanguageServer> = {
-  typescript: typescript, javascript: typescript, typescriptreact: typescript, javascriptreact: typescript,
-  go: { commands: [['gopls']], markers: ['go.mod', 'go.work'] },
-  rust: { commands: [['rust-analyzer']], markers: ['Cargo.toml'] },
+const typescript = [['typescript-language-server', '--stdio']];
+const clangd = [['clangd']];
+const languageServers: Record<string, string[][]> = {
+  typescript, javascript: typescript, typescriptreact: typescript, javascriptreact: typescript,
+  go: [['gopls']],
+  rust: [['rust-analyzer']],
   c: clangd, cpp: clangd,
-  java: { commands: [['jdtls']], markers: jvmMarkers },
-  kotlin: { commands: [['intellij-server', '--stdio'], ['kotlin-lsp', '--stdio']], markers: jvmMarkers },
-  python: { commands: [['pyright-langserver', '--stdio'], ['pylsp']], markers: ['pyproject.toml', 'setup.py', 'requirements.txt'] },
-  shell: { commands: [['bash-language-server', 'start']], markers: [] },
-  markdown: { commands: [['markdown-oxide']], markers: ['.obsidian'] },
+  java: [['jdtls']],
+  kotlin: [['intellij-server', '--stdio'], ['kotlin-lsp', '--stdio']],
+  python: [['pyright-langserver', '--stdio'], ['pylsp']],
+  shell: [['bash-language-server', 'start']],
+  markdown: [['markdown-oxide']],
 };
 
 type Spawned = { connection: MachineConnection; id: string; release: () => void };
@@ -122,16 +119,12 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
   const open = async ({ machine, path, language, workspace, owner }: LspOpenOptions) => {
     const override = settings.lsp?.[language];
     if (override === false) return null;
-    const builtin = languageServers[language];
-    const commands = override?.command ? [override.command] : builtin?.commands;
+    const commands = override?.command ? [override.command] : languageServers[language];
     if (!commands) return null;
     if (override?.exclude && excluded(override.exclude, path)) return null;
+    if (!workspace) return null;
     return machines.withConnection(machine, async (connection, keep) => {
-      const directory = posix.dirname(path);
-      // The workspace says which project a server serves; the markers settle it only for a file shown without one.
-      const root = override?.root === undefined
-        ? workspace ?? await findRoot(connection, directory, override?.markers ?? builtin?.markers ?? [])
-        : posix.resolve(workspace ?? directory, override.root);
+      const root = override?.root === undefined ? workspace : posix.resolve(workspace, override.root);
       const located = await locate(connection, commands, root);
       if (!located) throw new Error(`未找到 ${commands.map(([program]) => program).join(' / ')}`);
       const executable = located.program.includes('/') ? posix.resolve(root, located.program) : located.program;

@@ -135,15 +135,14 @@ Markdown 文件默认以实时预览打开，采用类似 Obsidian 的所见即�
 `config.lsp` 按语言 ID 配置，例如 TSX（TypeScript 的 JSX 语法扩展）文件使用 `typescriptreact`。设为 `false` 可关闭该语言的服务；其余各项见下表，
 未写的项沿用默认值。
 
-服务在文件所在机器上启动。项目根优先取文件所在工作区的目录（工作区即终端所在目录）；文件不属于任何工作区，或与工作区
-不在同一台机器上时，才从文件所在目录向上查找最近的标记文件或 `.git`。同一窗口内，机器、项目根、可执行文件、参数及以下设置均相同时，
-各文件共用一个进程，例如同一项目中的 C 与 C++ 文件共用 `clangd`；不同窗口各自启动服务。
+服务在文件所在机器上启动。项目根取文件所在工作区的目录（工作区即终端所在目录）；文件不属于工作区，或与工作区不在同一台
+机器上时，不启动语言服务。同一窗口内，机器、项目根、可执行文件、参数及以下设置均相同时，各文件共用一个进程，例如同一
+项目中的 C 与 C++ 文件共用 `clangd`；不同窗口各自启动服务。
 
 | 键 | 作用 |
 | --- | --- |
 | `command` | 整条命令（含参数），覆盖默认命令 |
-| `markers` | 无工作区时用于查找项目根的标记文件；设置了 `root` 时不查找 |
-| `root` | 显式的项目根，相对工作区目录（没有工作区时相对文件所在目录）或绝对路径；优先于 `markers` |
+| `root` | 显式的项目根，相对工作区目录或绝对路径 |
 | `env` | 追加给服务进程的环境变量 |
 | `exclude` | 不启动服务的路径 glob（通配模式）：`*` 不跨 `/`，`**` 可跨 `/`，整条绝对路径参与匹配，匹配到目录时包含其下全部路径 |
 | `initializationOptions` | 作为 `initialize` 的 `initializationOptions` 发送给服务；Java 文件会补充 `settings.java.import.gradle.java.home`，取自 `gradle.properties` 中的 `org.gradle.java.home`（用户级优先），已设置的键保持不变 |
@@ -151,17 +150,17 @@ Markdown 文件默认以实时预览打开，采用类似 Obsidian 的所见即�
 | `diagnostics` | 是否显示诊断信息，默认 `true` |
 | `timeout` | 单次请求的时限（毫秒），默认 10000 |
 
-| 语言 ID | 默认命令 | 找根的标记 |
-| --- | --- | --- |
-| `typescript` `javascript` `typescriptreact` `javascriptreact` | `typescript-language-server --stdio` | `tsconfig.json` `jsconfig.json` `package.json` |
-| `go` | `gopls` | `go.mod` `go.work` |
-| `rust` | `rust-analyzer` | `Cargo.toml` |
-| `c` `cpp` | `clangd` | `compile_commands.json` `.clangd` `CMakeLists.txt` |
-| `java` | `jdtls` | `pom.xml` `build.gradle` `build.gradle.kts` `settings.gradle` `settings.gradle.kts` |
-| `kotlin` | `intellij-server --stdio`，没有就用 `kotlin-lsp --stdio` | `pom.xml` `build.gradle` `build.gradle.kts` `settings.gradle` `settings.gradle.kts` |
-| `python` | `pyright-langserver --stdio`，没有就用 `pylsp` | `pyproject.toml` `setup.py` `requirements.txt` |
-| `shell` | `bash-language-server start` | 无 |
-| `markdown` | `markdown-oxide` | `.obsidian` |
+| 语言 ID | 默认命令 |
+| --- | --- |
+| `typescript` `javascript` `typescriptreact` `javascriptreact` | `typescript-language-server --stdio` |
+| `go` | `gopls` |
+| `rust` | `rust-analyzer` |
+| `c` `cpp` | `clangd` |
+| `java` | `jdtls` |
+| `kotlin` | `intellij-server --stdio`，没有就用 `kotlin-lsp --stdio` |
+| `python` | `pyright-langserver --stdio`，没有就用 `pylsp` |
+| `shell` | `bash-language-server start` |
+| `markdown` | `markdown-oxide` |
 
 ```ts
 // 写在 editor 条目的 config 中，外层 tabs 条目见“配置”章节。

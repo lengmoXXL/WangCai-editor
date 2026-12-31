@@ -11,10 +11,8 @@ import { inserting } from './view';
 
 export const serviceFor = (file: FileClick, workspace?: FileClick): OpenOptions | undefined => {
   const language = languageOf(file.path);
-  if (!language) return undefined;
-  // A file on another machine than the workspace's has no workspace root to share.
-  const scoped = workspace && machineKey(workspace.machine) === machineKey(file.machine) ? workspace.path : undefined;
-  return { machine: file.machine, path: file.path, language, workspace: scoped };
+  if (!language || !workspace || workspace.type !== 'directory' || machineKey(workspace.machine) !== machineKey(file.machine)) return undefined;
+  return { machine: file.machine, path: file.path, language, workspace: workspace.path };
 };
 
 const features = {
@@ -963,7 +961,7 @@ export class LanguageServices {
 
   private async reopenFiles(session: string, revival: ServerGroup, automatic = false) {
     if (this.servers.get(session) !== revival) return;
-    // A new project marker can move only some of the open files to another server.
+    // Moving to a new workspace root can move only some of the open files to another server.
     const { files: wanted } = this.demand;
     const files = [...this.byFile].filter(([key, file]) => wanted.has(key) && file.session.info.session === session
       && file.session.closed && (!automatic || this.opening.get(key)?.group !== revival));
@@ -1007,7 +1005,7 @@ export class LanguageServices {
     for (const key of this.opening.keys()) if (!wanted.has(key)) this.opening.delete(key);
     for (const key of this.byFile.keys()) if (!wanted.has(key)) this.byFile.delete(key);
     for (const key of this.missing.keys()) if (!wanted.has(key)) this.missing.delete(key);
-    // A displayed file can claim a shared server after both its read and its project lookup finish.
+    // A displayed file can claim a shared server until both its read and its server open finish.
     for (const open of this.opening.values()) pending.add(open.machine);
     const closes: Promise<unknown>[] = [];
     const clients = [...this.byFile.values()].map(file => file.session);

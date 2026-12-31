@@ -6,12 +6,12 @@ import { Decoration, EditorView, GutterMarker, ViewPlugin, WidgetType, gutterLin
 import { cursorLineDown, cursorLineUp, selectLineDown, selectLineUp } from '@codemirror/commands';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
 import { columnAt, startsProperties, tabWidth } from '../markdown-list';
-import { directoryOf, errorMessage, wikiSpans, type FileClick, type ImageBytes } from '../shared';
+import { directoryOf, errorMessage, machineKey, wikiSpans, type FileClick, type ImageBytes } from '../shared';
 
 // Markdown image paths refer to the machine hosting the file.
 type PreviewImageSource = (url: string) => Promise<string>;
 const previewImageSource = Facet.define<PreviewImageSource>();
-// A wiki embed's picture, resolved against the vault by the main process and read as a data URL.
+// A wiki embed's picture, resolved against the workspace by the main process and read as a data URL.
 type WikiSource = (target: string) => Promise<string>;
 const previewWikiSource = Facet.define<WikiSource>();
 // What the parser does not know: Obsidian's wiki links and embeds, read off the text outside code and links.
@@ -1061,9 +1061,10 @@ const linkLine = (href: string) => {
   return line > 0 ? line : undefined;
 };
 
-export function markdownPreview(context: UiContext, file: FileClick, navigate: (file: FileClick) => void, known?: (path: string) => boolean) {
+export function markdownPreview(context: UiContext, file: FileClick, navigate: (file: FileClick) => void, known?: (path: string) => boolean, workspace?: FileClick) {
   const images = new Map<string, Promise<string>>();
   const base = directoryOf(file);
+  const workspacePath = workspace?.type === 'directory' && machineKey(workspace.machine) === machineKey(file.machine) ? workspace.path : undefined;
   const loadImage = async (url: string) => {
     const name = decodeURIComponent(url.split(/[?#]/)[0]);
     const parts: string[] = [];
@@ -1087,7 +1088,7 @@ export function markdownPreview(context: UiContext, file: FileClick, navigate: (
     const key = `${target}#${subpath ?? ''}`;
     let pending = wikiNotes.get(key);
     if (!pending) {
-      pending = context.ui.request<{ path: string; line?: number } | null>('resolve-wiki', { machine: file.machine, base: file.path, target, subpath });
+      pending = context.ui.request<{ path: string; line?: number } | null>('resolve-wiki', { machine: file.machine, base: file.path, target, subpath, workspace: workspacePath });
       wikiNotes.set(key, pending);
       pending.then(at => { if (!at) wikiNotes.delete(key); }, () => wikiNotes.delete(key));
     }

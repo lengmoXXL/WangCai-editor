@@ -335,6 +335,40 @@ test('receiving the same search scope keeps the current results after the deboun
   assert.equal(await searchRows(page).count(), 0);
 }));
 
+test('workspace loading clears stale symbol results until the workspace returns', () => withWindow('wangcai-editor-search-symbols-loading', lists, async ({ page }) => {
+  await page.setContent('<main></main>');
+  const { outputFiles } = buildSync({ stdin: { resolveDir: join(__dirname, '..'), loader: 'tsx', contents: `
+    import { createRoot } from 'react-dom/client';
+    import { flushSync } from 'react-dom';
+    import { Search } from './ui/search';
+    import { trackModes } from './ui/mode';
+    window.trackModes = trackModes;
+    const root = createRoot(document.querySelector('main'));
+    const machine = { id: 'local' };
+    const visited = { type: 'file', machine, path: '/work/main.ts' };
+    const workspace = { type: 'directory', machine, path: '/work' };
+    const services = { symbols: async () => [{ name: 'answer', line: 1, column: 1 }] };
+    const noop = () => {};
+    window.activateSymbols = (loading) => flushSync(() => root.render(<Search
+      context={{ ui: { async request() { return []; } }, log: { error() {} } }}
+      services={services} visited={visited} workspace={workspace} lspWorkspace={workspace}
+      workspaceLoading={loading} visitedReady peek={noop} navigate={noop} close={noop} />));
+  ` }, bundle: true, write: false, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' } });
+  await page.evaluate(outputFiles[0].text);
+  await page.evaluate(() => window.trackModes({ ui: { request: async () => ({ typescript: { names: ['typescript', 'ts'] } }), subscribe: () => () => {} } }));
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1000));
+  await page.evaluate(() => window.activateSymbols(false));
+  await searchInput(page).fill('@');
+  await searchRows(page).filter({ hasText: 'answer' }).waitFor();
+  assert.deepEqual(await searchRowEntries(page), [{ text: 'answer', depth: 0, holder: undefined }]);
+  await page.evaluate(() => window.activateSymbols(true));
+  await until(async () => (await searchRows(page).count()) === 0);
+  await page.evaluate(() => window.activateSymbols(false));
+  await searchRows(page).filter({ hasText: 'answer' }).waitFor();
+  assert.deepEqual(await searchRowEntries(page), [{ text: 'answer', depth: 0, holder: undefined }]);
+}));
+
 test('a failed search says it failed instead of showing the no-results message', () => withWindow('wangcai-editor-search-fails', lists, async ({ page }) => {
   await page.setContent('<main></main>');
   const { outputFiles } = buildSync({ stdin: { resolveDir: join(__dirname, '..'), loader: 'tsx', contents: `

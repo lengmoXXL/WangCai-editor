@@ -187,12 +187,12 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
   const server = useMemo(() => new Compartment(), []);
   const previewComp = useMemo(() => new Compartment(), []);
   const wrapping = useMemo(() => new Compartment(), []);
-  const previewExtension = useMemo(() => preview ? markdownPreview(context, file, navigate, known) : [], [preview, context, key, navigate, known]);
+  const previewExtension = useMemo(() => preview ? markdownPreview(context, file, navigate, known, workspace) : [], [preview, context, key, navigate, known, scope]);
   // A replacement session needs a new extension even when the file stays open.
   const link = useMemo(() => (options && services ? services.extension(options, () => opened.buffer.text!) : []), [options, session, opened]);
   useEffect(() => {
     const running = services;
-    // A server started before the workspace is known would pick its root from the file alone, so the wait comes first.
+    // Wait while the workspace is reloaded so the server is not opened with the previous workspace root.
     if (!running || workspaceLoading) return;
     if (!options) {
       setSession(undefined);
@@ -592,7 +592,7 @@ function Body({ context, navigate, back, forward, openSearch, workspace, loading
       : comparison
       ? <DiffView key={key} context={context} file={file} uri={comparison} navigate={navigate} back={back} forward={forward} known={known} />
       : <FileView key={key} context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} peeking={searchOpen} onRead={onRead} workspace={workspace} workspaceLoading={loading} known={known} />}
-    {searchOpen && <Search context={context} services={services} visited={visited} workspace={searchBase} workspaceLoading={loading}
+    {searchOpen && <Search context={context} services={services} visited={visited} workspace={searchBase} lspWorkspace={workspace} workspaceLoading={loading}
       visitedReady={!!visited && read && key === fileKey(visited)} peek={peek} navigate={accept} close={closeSearch} />}
   </div>;
 }
@@ -718,7 +718,7 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
         renderedKey = key;
         read = false;
       }
-      const options = file?.type === 'file' && !comparison ? serviceFor(file) : undefined;
+      const options = file?.type === 'file' && !comparison ? serviceFor(file, workspace) : undefined;
       const languageChanged = page.serviceFile?.language !== options?.language;
       page.serviceFile = options ? { ...options, reading: !read } : undefined;
       if (changed || languageChanged) void services?.closeUnused();

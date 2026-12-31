@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import { workspaceAlias, type MachineConnection, type FileChanges } from '@lengmoxxl/sdk';
 import type { MainContext } from '@lengmoxxl/sdk/channel';
 import { errorMessage, fileKey, type FileClick, type ImageBytes, type ReadResult } from '../shared';
-import { findRoot, type machineAccess } from './machines';
+import type { machineAccess } from './machines';
 import { listFiles } from './search';
 
 // SDK writes rename a staging file over the destination. Reads and watches follow the same link chain.
@@ -166,11 +166,12 @@ export function registerFiles(context: MainContext, { withConnection }: ReturnTy
       if (bytes.byteLength > imageCeiling) throw new Error('图片过大，无法预览');
       return { mime, data: Buffer.from(bytes).toString('base64') };
     })));
-  // A wiki link names a note the way Obsidian does: from the vault root, or by name anywhere in the vault when the
-  // path does not name a file. The vault is the nearest directory above the note holding .obsidian or .git.
-  handlers.push(context.ui.handle('resolve-wiki', ({ machine, base, target, subpath }: { machine: FileClick['machine']; base: string; target: string; subpath?: string }): Promise<{ path: string; line?: number } | null> =>
-    withConnection(machine, async (connection) => {
-      const root = await findRoot(connection, posix.dirname(base), ['.obsidian']);
+  // A wiki link names a note from the workspace root, or by name anywhere in the workspace when the path does not
+  // name a file.
+  handlers.push(context.ui.handle('resolve-wiki', async ({ machine, base, target, subpath, workspace }: { machine: FileClick['machine']; base: string; target: string; subpath?: string; workspace?: string }): Promise<{ path: string; line?: number } | null> => {
+    if (!workspace) return null;
+    return withConnection(machine, async (connection) => {
+      const root = workspace;
       const named = target.replace(/\.md$/i, '');
       // A link with no target names the note it sits in.
       let path: string | undefined = target ? undefined : base;
@@ -182,7 +183,7 @@ export function registerFiles(context: MainContext, { withConnection }: ReturnTy
         }
       }
       if (!path) {
-        // rg's globs are case-sensitive and read names as patterns, so the vault is listed and matched by name here.
+        // rg's globs are case-sensitive and read names as patterns, so the workspace is listed and matched by name here.
         const files = await listFiles(connection, root, []);
         const key = posix.basename(named).toLowerCase();
         const same = files.filter((file) => posix.basename(file).toLowerCase().replace(/\.md$/, '') === key);
@@ -201,7 +202,8 @@ export function registerFiles(context: MainContext, { withConnection }: ReturnTy
         if (at >= 0) line = at + 1;
       }
       return { path, line };
-    })));
+    });
+  }));
   handlers.push(context.ui.handle('write', ({ machine, path, text }: { machine: FileClick['machine']; path: string; text: string }) =>
     withConnection(machine, async connection => {
       const destination = await fileDestination(connection, path);

@@ -69,7 +69,7 @@ test('a configured root replaces the workspace, and an excluded path starts noth
     const machine = { id: 'local' };
     assert.equal((await open({ machine, path: '/work/nested/src/main.rs', language: 'rust', workspace: '/work' })).root, '/work/nested');
     assert.equal(await open({ machine, path: '/work/toolchain/lib/core.rs', language: 'rust', workspace: '/work' }), null);
-    assert.equal(await open({ machine, path: '/opt/vendor/x.rs', language: 'rust' }), null);
+    assert.equal(await open({ machine, path: '/opt/vendor/x.rs', language: 'rust', workspace: '/work' }), null);
     assert.deepEqual(spawned.map(options => options.cwd), ['/work/nested']);
   } finally { await dispose(); }
 });
@@ -81,19 +81,20 @@ test('languages sharing a command get a server each when their settings differ',
   } }, () => stubConnection(spawned));
   try {
     const machine = { id: 'local' };
-    await open({ machine, path: '/project/a.c', language: 'c' });
-    await open({ machine, path: '/project/b.cc', language: 'cpp' });
-    await open({ machine, path: '/project/c.c', language: 'c' });
+    await open({ machine, path: '/project/a.c', language: 'c', workspace: '/project' });
+    await open({ machine, path: '/project/b.cc', language: 'cpp', workspace: '/project' });
+    await open({ machine, path: '/project/c.c', language: 'c', workspace: '/project' });
     assert.equal(spawned.length, 2);
   } finally { await dispose(); }
 });
 
-test('a file on another machine than the workspace gets no workspace root', async () => {
+test('a file without a matching workspace starts no server', async () => {
   await trackModes({ ui: { request: async () => ({ c: { names: ['c'] } }), subscribe: () => () => {} } });
   const workspace = { type: 'directory', machine: { id: 'local' }, path: '/work' };
   assert.equal(serviceFor({ type: 'file', machine: { id: 'local' }, path: '/work/main.c' }, workspace).workspace, '/work');
-  assert.equal(serviceFor({ type: 'file', machine: { id: 'remote' }, path: '/work/main.c' }, workspace).workspace, undefined);
-  assert.equal(serviceFor({ type: 'file', machine: { id: 'local' }, path: '/work/main.c' }).workspace, undefined);
+  assert.equal(serviceFor({ type: 'file', machine: { id: 'remote' }, path: '/work/main.c' }, workspace), undefined);
+  assert.equal(serviceFor({ type: 'file', machine: { id: 'local' }, path: '/work/main.c' }), undefined);
+  assert.equal(serviceFor({ type: 'file', machine: { id: 'local' }, path: '/work/main.c' }, { type: 'file', machine: { id: 'local' }, path: '/work/main.c' }), undefined);
 });
 
 // A machine holding the given files, whose programs are on the PATH and whose Gradle user home is /home/u/.gradle.
@@ -101,7 +102,6 @@ const gradleMachine = (files, reads) => ({
   disconnect() {}, onState(fn) { fn({ status: 'connected' }); return () => {}; },
   fs: {
     async stat(path) {
-      if (path === '/work/.git') return { isDirectory: true };
       return files[path] === undefined ? null : { isDirectory: false };
     },
     async readFile(path) { reads.push(path); return Buffer.from(files[path]); },
@@ -126,7 +126,7 @@ test('a Java project hands jdtls the Gradle JVM its gradle.properties names', as
     '/work/gradle.properties': 'org.gradle.jvmargs=-Xmx2g\n# 注释\norg.gradle.java.home=/jdk21\n',
   }, reads);
   try {
-    const info = await open({ machine: { id: 'local' }, path: '/work/src/Main.java', language: 'java' });
+    const info = await open({ machine: { id: 'local' }, path: '/work/src/Main.java', language: 'java', workspace: '/work' });
     assert.equal(info.root, '/work');
     assert.deepEqual(info.initializationOptions, java('/jdk21'));
     assert.deepEqual(reads, ['/work/gradle.properties']);
@@ -140,7 +140,7 @@ test('the Gradle user home wins over the project, as it does in Gradle', async (
     '/work/gradle.properties': 'org.gradle.java.home=/jdk21\n',
   }, reads);
   try {
-    const info = await open({ machine: { id: 'local' }, path: '/work/src/Main.java', language: 'java' });
+    const info = await open({ machine: { id: 'local' }, path: '/work/src/Main.java', language: 'java', workspace: '/work' });
     assert.deepEqual(info.initializationOptions, java('/jdk17'));
     assert.deepEqual(reads, ['/home/u/.gradle/gradle.properties']);
   } finally { await dispose(); }
@@ -152,14 +152,14 @@ test('a configured JVM is kept, a project without gradle.properties asks for non
     '/work/gradle.properties': 'org.gradle.java.home=/jdk21\n',
   }, reads);
   try {
-    const info = await configured.open({ machine: { id: 'local' }, path: '/work/src/Main.java', language: 'java' });
+    const info = await configured.open({ machine: { id: 'local' }, path: '/work/src/Main.java', language: 'java', workspace: '/work' });
     assert.deepEqual(info.initializationOptions, java('/explicit'));
   } finally { await configured.dispose(); }
 
   const bare = [];
   const plain = mainWithFiles({}, {}, bare);
   try {
-    assert.equal((await plain.open({ machine: { id: 'local' }, path: '/work/src/Main.java', language: 'java' })).initializationOptions, undefined);
+    assert.equal((await plain.open({ machine: { id: 'local' }, path: '/work/src/Main.java', language: 'java', workspace: '/work' })).initializationOptions, undefined);
     assert.deepEqual(bare, []);
   } finally { await plain.dispose(); }
 
@@ -167,7 +167,7 @@ test('a configured JVM is kept, a project without gradle.properties asks for non
   const untouched = [];
   const others = mainWithFiles({}, { '/work/gradle.properties': 'org.gradle.java.home=/jdk21\n' }, untouched);
   try {
-    const rust = await others.open({ machine: { id: 'local' }, path: '/work/src/main.rs', language: 'rust' });
+    const rust = await others.open({ machine: { id: 'local' }, path: '/work/src/main.rs', language: 'rust', workspace: '/work' });
     assert.equal(rust.initializationOptions, undefined);
     assert.deepEqual(untouched, []);
   } finally { await others.dispose(); }
@@ -175,7 +175,7 @@ test('a configured JVM is kept, a project without gradle.properties asks for non
 
 test('configured options go out with the handshake and the settings as a configuration change after it', async () => {
   const listeners = new Map(), sent = [];
-  const file = { machine: { id: 'local' }, path: '/work/test.c', language: 'c' };
+  const file = { machine: { id: 'local' }, path: '/work/test.c', language: 'c', workspace: '/work' };
   const info = { session: 'project', generation: 1, root: '/work', server: 'clangd',
     initializationOptions: { fallbackFlags: ['-std=c++17'] }, settings: { clangd: { checkOnSave: false } } };
   const services = new LanguageServices({ ...reporting(), ui: {
