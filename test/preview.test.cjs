@@ -2,7 +2,7 @@ const { after, afterEach, before, describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { mkdirSync, readFileSync, unlinkSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { editorPlugin, lists, showWritten, showFile, shownPanel, drawnLines, lineBoxes, cursorAt, tableGrid, tableCells, pickedCells, taskBoxes, taskMarkers, taskCentreDelta, selectionMarks, clearClipboard, clipboardText, codeContent, backButton, landedOn, waitForPath, notification, collectErrors } = require('./editor-ui.cjs');
+const { editorPlugin, lists, showWritten, showFile, shownPanel, drawnLines, lineBoxes, cursorAt, tableGrid, tableCells, pickedCells, taskBoxes, taskMarkers, taskCentreDelta, selectionMarks, clearClipboard, clipboardText, codeContent, backButton, landedOn, waitForPath, notification, refreshButton, collectErrors } = require('./editor-ui.cjs');
 const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
 
 // The header's switch between the rendered page and its source, and the marks the live preview draws.
@@ -1605,6 +1605,43 @@ test('a local image renders as a loaded picture, and a missing one keeps its car
   // The caret onto the picture's line brings its markdown back as text.
   await lineBoxes(shownPanel(page)).nth(2).click();
   await until(async () => (await drawnLines(page))[2] === '![a picture](./pic.png)');
+  assert.deepEqual(errors, []);
+}));
+
+test('rendered Markdown and wiki pictures reload when their files change', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-image-watch', lists, async ({ home, page, errors }) => {
+  const direct = join(home, 'pic.png'), embedded = join(home, 'embed.png');
+  writeFileSync(direct, pngOf(24, 16, [214, 66, 112]));
+  writeFileSync(embedded, pngOf(8, 8, [80, 140, 220]));
+  const file = join(home, 'watch.md');
+  await showWritten(page, file, '# Watch\n\n![direct](./pic.png)\n\n![[embed.png]]\n\ntail\n', 'tail');
+  const panel = shownPanel(page);
+  const picture = (name) => panel.getByRole('img', { name, exact: true });
+  await until(() => picture('direct').evaluate(el => el.complete && el.naturalWidth === 24), { timeout: 30000 });
+  await until(() => picture('embed.png').evaluate(el => el.complete && el.naturalWidth === 8), { timeout: 30000 });
+  await until(() => picture('direct').evaluate(el => el.complete && el.naturalWidth === 32), {
+    timeout: 30000,
+    act: () => writeFileSync(direct, pngOf(32, 12, [10, 20, 30])),
+  });
+  await until(() => picture('embed.png').evaluate(el => el.complete && el.naturalWidth === 12), {
+    timeout: 30000,
+    act: () => writeFileSync(embedded, pngOf(12, 10, [40, 50, 60])),
+  });
+  assert.deepEqual(errors, []);
+}));
+
+test('refreshing a Markdown preview reloads its rendered pictures', { timeout: 120000 }, () => withWindow('wangcai-editor-preview-image-refresh', lists, async ({ home, page, errors }) => {
+  const direct = join(home, 'pic.png'), late = join(home, 'later.png');
+  writeFileSync(direct, pngOf(24, 16, [214, 66, 112]));
+  const file = join(home, 'refresh.md');
+  await showWritten(page, file, '# Refresh\n\n![direct](./pic.png)\n\n![[later.png]]\n\ntail\n', 'tail');
+  const panel = shownPanel(page);
+  await until(() => panel.getByRole('img', { name: 'direct', exact: true }).evaluate(el => el.complete && el.naturalWidth === 24), { timeout: 30000 });
+  await until(async () => (await md(page, 'cm-md-image-missing').count()) === 1, { timeout: 30000 });
+  writeFileSync(direct, pngOf(40, 20, [10, 20, 30]));
+  writeFileSync(late, pngOf(16, 12, [40, 50, 60]));
+  await refreshButton(panel).click();
+  await until(() => panel.getByRole('img', { name: 'direct', exact: true }).evaluate(el => el.complete && el.naturalWidth === 40), { timeout: 30000 });
+  await until(() => panel.getByRole('img', { name: 'later.png', exact: true }).evaluate(el => el.complete && el.naturalWidth === 16), { timeout: 30000 });
   assert.deepEqual(errors, []);
 }));
 

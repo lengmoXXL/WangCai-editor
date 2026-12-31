@@ -159,7 +159,7 @@ const keptShare = () => {
 };
 const wrapKey = 'editor-wrap';
 
-function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, workspace, workspaceLoading, known, language }: { context: UiContext; file: HistoryEntry; opened: OpenFile; peeking: boolean; navigate: Navigate; preview: boolean; wrap: boolean; workspace?: FileClick; workspaceLoading: boolean; known?: (path: string) => boolean; language?: string }) {
+function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, workspace, workspaceLoading, known, language, reloadPreview }: { context: UiContext; file: HistoryEntry; opened: OpenFile; peeking: boolean; navigate: Navigate; preview: boolean; wrap: boolean; workspace?: FileClick; workspaceLoading: boolean; known?: (path: string) => boolean; language?: string; reloadPreview: number }) {
   const element = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLDivElement>(null);
   const divider = useRef<HTMLDivElement>(null);
@@ -187,7 +187,14 @@ function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, w
   const server = useMemo(() => new Compartment(), []);
   const previewComp = useMemo(() => new Compartment(), []);
   const wrapping = useMemo(() => new Compartment(), []);
-  const previewExtension = useMemo(() => preview ? markdownPreview(context, file, navigate, known, workspace) : [], [preview, context, key, navigate, known, scope]);
+  const previewApi = useMemo(() => preview ? markdownPreview(context, file, navigate, known, workspace) : undefined, [preview, context, key, navigate, known, scope]);
+  const previewExtension = useMemo(() => previewApi?.extensions ?? [], [previewApi]);
+  const previewReloaded = useRef(0);
+  useEffect(() => {
+    if (reloadPreview <= previewReloaded.current) return;
+    previewReloaded.current = reloadPreview;
+    previewApi?.refresh();
+  }, [reloadPreview, previewApi]);
   // A replacement session needs a new extension even when the file stays open.
   const link = useMemo(() => (options && services ? services.extension(options, () => opened.buffer.text!) : []), [options, session, opened]);
   useEffect(() => {
@@ -519,6 +526,7 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
   const language = useSyncExternalStore(subscribeModes, () => languageOf(file.path));
   const markdown = language === 'markdown';
   const [previewEnabled, setPreviewEnabled] = useState(true);
+  const [reloadPreview, setReloadPreview] = useState(0);
   const preview = markdown && previewEnabled;
   const [wrap, setWrap] = useState(() => localStorage.getItem(wrapKey) === 'true');
   const toggleWrap = () => {
@@ -550,10 +558,10 @@ function FileView({ context, file, navigate, back, forward, openSearch, peeking,
   return <section className="editor" aria-label="编辑器">
     <Navigation context={context} file={file} navigate={navigate} back={back} forward={forward} openSearch={openSearch} dirty={buffer?.dirty ?? false} dirtyFailed={buffer?.writeFailed ?? false}
       markdown={markdown} preview={preview} togglePreview={() => setPreviewEnabled(on => !on)} wrap={wrap} toggleWrap={toggleWrap}
-      refresh={() => buffer?.read()} lsp={<LspStatus file={file} workspace={workspace} />} known={known} />
+      refresh={() => { buffer?.read(); setReloadPreview(value => value + 1); }} lsp={<LspStatus file={file} workspace={workspace} />} known={known} />
     <div className="editor-main">
       {opened && opened.buffer.text !== undefined
-        ? <EditorPage context={context} file={file} opened={opened} peeking={peeking} navigate={navigate} preview={preview} wrap={wrap} workspace={workspace} workspaceLoading={workspaceLoading} known={known} language={language} />
+        ? <EditorPage context={context} file={file} opened={opened} peeking={peeking} navigate={navigate} preview={preview} wrap={wrap} workspace={workspace} workspaceLoading={workspaceLoading} known={known} language={language} reloadPreview={reloadPreview} />
         : !readSettled && <div className="file-message">正在读取…</div>}
     </div>
   </section>;

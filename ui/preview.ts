@@ -1,5 +1,5 @@
 import { highlightingFor, syntaxTree } from '@codemirror/language';
-import { Compartment, EditorSelection, Facet, RangeSet, StateField, type EditorState, type Range, type Text } from '@codemirror/state';
+import { Compartment, EditorSelection, Facet, RangeSet, StateEffect, StateField, type EditorState, type Extension, type Range, type Text } from '@codemirror/state';
 import type { SyntaxNode, Tree } from '@lezer/common';
 import { highlightTree } from '@lezer/highlight';
 import { Decoration, EditorView, GutterMarker, ViewPlugin, WidgetType, gutterLineClass, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view';
@@ -7,10 +7,17 @@ import { cursorLineDown, cursorLineUp, selectLineDown, selectLineUp } from '@cod
 import type { UiContext } from '@lengmoxxl/sdk/channel';
 import { columnAt, startsProperties, tabWidth } from '../markdown-list';
 import { directoryOf, errorMessage, machineKey, wikiSpans, type FileClick, type ImageBytes } from '../shared';
+import { watch } from './files';
 
 // Markdown image paths refer to the machine hosting the file.
 type PreviewImageSource = (url: string) => Promise<string>;
 const previewImageSource = Facet.define<PreviewImageSource>();
+// A reload gives every picture a new revision, so the decorations replace it and its source is read again.
+const reloadImages = StateEffect.define<null>();
+const imageRevision = StateField.define<number>({
+  create: () => 0,
+  update: (value, tr) => tr.effects.some(effect => effect.is(reloadImages)) ? value + 1 : value,
+});
 // A wiki embed's picture, resolved against the workspace by the main process and read as a data URL.
 type WikiSource = (target: string) => Promise<string>;
 const previewWikiSource = Facet.define<WikiSource>();
@@ -82,7 +89,7 @@ class RuleWidget extends WidgetType {
 }
 
 class ImageWidget extends WidgetType {
-  constructor(readonly alt: string, readonly url: string, readonly source: PreviewImageSource, readonly size?: { width?: number; height?: number }) { super(); }
+  constructor(readonly alt: string, readonly url: string, readonly source: PreviewImageSource, readonly size?: { width?: number; height?: number }, readonly revision = 0) { super(); }
   toDOM(view: EditorView) {
     const wrap = document.createElement('span');
     wrap.className = 'cm-md-image';
@@ -123,7 +130,7 @@ class ImageWidget extends WidgetType {
       });
     return wrap;
   }
-  eq(other: ImageWidget) { return other.alt === this.alt && other.url === this.url && other.size?.width === this.size?.width && other.size?.height === this.size?.height; }
+  eq(other: ImageWidget) { return other.alt === this.alt && other.url === this.url && other.size?.width === this.size?.width && other.size?.height === this.size?.height && other.revision === this.revision; }
   ignoreEvent() { return false; }
 }
 
@@ -515,6 +522,7 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
   };
   const loadImage = state.facet(previewImageSource)[0];
   const wiki = state.facet(previewWikiSource)[0];
+  const revision = state.field(imageRevision);
   const active = activeLines(state);
   const revealed = (from: number, to: number) => rangeRevealed(active, doc, from, to);
 
@@ -561,7 +569,7 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
     if (!target && !subpath) return;
     if (embed) {
       const size = alias && /^(\d+)(?:x(\d+))?$/.exec(alias);
-      if (wikiPicture.test(target)) replace(start, end, new ImageWidget(target, target, wiki, size ? { width: +size[1], height: size[2] ? +size[2] : undefined } : undefined));
+      if (wikiPicture.test(target)) replace(start, end, new ImageWidget(target, target, wiki, size ? { width: +size[1], height: size[2] ? +size[2] : undefined } : undefined, revision));
       return;
     }
     replace(start, end, new WikiLinkWidget(target, subpath, alias || head.split('#').filter(Boolean).join(' > ')));
@@ -618,7 +626,7 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
         if (href !== undefined && !revealed(from, to)) {
           const [open, close] = node.node.getChildren('LinkMark');
           const alt = doc.sliceString(open.to, close.from);
-          replace(from, to, new ImageWidget(alt, href, loadImage));
+          replace(from, to, new ImageWidget(alt, href, loadImage, undefined, revision));
         }
         return false;
       }
@@ -897,7 +905,8 @@ const previewDecorations = ViewPlugin.fromClass(class {
     const tree = syntaxTree(u.state);
     if (tree.length < u.state.doc.length) {
       if (u.docChanged) this.decorations = this.decorations.map(u.changes);
-    } else if (u.viewportChanged || u.docChanged || u.selectionSet || syntaxTree(u.startState) !== tree || u.transactions.some(tr => tr.reconfigured)) {
+    } else if (u.viewportChanged || u.docChanged || u.selectionSet || syntaxTree(u.startState) !== tree
+      || u.transactions.some(tr => tr.reconfigured || tr.effects.some(effect => effect.is(reloadImages)))) {
       this.decorations = this.build(u.view, tree);
     }
   }
@@ -1061,10 +1070,31 @@ const linkLine = (href: string) => {
   return line > 0 ? line : undefined;
 };
 
-export function markdownPreview(context: UiContext, file: FileClick, navigate: (file: FileClick) => void, known?: (path: string) => boolean, workspace?: FileClick) {
+export function markdownPreview(context: UiContext, file: FileClick, navigate: (file: FileClick) => void, known?: (path: string) => boolean, workspace?: FileClick): { extensions: Extension[]; refresh: () => void } {
   const images = new Map<string, Promise<string>>();
   const base = directoryOf(file);
   const workspacePath = workspace?.type === 'directory' && machineKey(workspace.machine) === machineKey(file.machine) ? workspace.path : undefined;
+  const imageWatches = new Map<string, ReturnType<typeof watch>>();
+  const views = new Set<EditorView>();
+  let disposed = false;
+  const reload = () => {
+    if (disposed) return;
+    for (const view of views) view.dispatch({ effects: reloadImages.of(null) });
+  };
+  const ensureWatched = (path: string) => {
+    if (disposed || imageWatches.has(path)) return;
+    const subscription = watch(context, file.machine, [path], () => {
+      images.delete(path);
+      reload();
+    });
+    imageWatches.set(path, subscription);
+  };
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    for (const subscription of imageWatches.values()) subscription.close();
+    imageWatches.clear();
+  };
   const loadImage = async (url: string) => {
     const name = decodeURIComponent(url.split(/[?#]/)[0]);
     const parts: string[] = [];
@@ -1074,12 +1104,13 @@ export function markdownPreview(context: UiContext, file: FileClick, navigate: (
       else parts.push(part);
     }
     const path = `/${parts.join('/')}`;
+    ensureWatched(path);
     let pending = images.get(path);
     if (!pending) {
       pending = context.ui.request<ImageBytes>('read-image', { machine: file.machine, path })
         .then(({ mime, data }) => `data:${mime};base64,${data}`);
       images.set(path, pending);
-      pending.catch(() => images.delete(path));
+      pending.catch(() => { if (images.get(path) === pending) images.delete(path); });
     }
     return pending;
   };
@@ -1090,9 +1121,19 @@ export function markdownPreview(context: UiContext, file: FileClick, navigate: (
     if (!pending) {
       pending = context.ui.request<{ path: string; line?: number } | null>('resolve-wiki', { machine: file.machine, base: file.path, target, subpath, workspace: workspacePath });
       wikiNotes.set(key, pending);
-      pending.then(at => { if (!at) wikiNotes.delete(key); }, () => wikiNotes.delete(key));
+      pending.then(
+        at => { if (!at && wikiNotes.get(key) === pending) wikiNotes.delete(key); },
+        () => { if (wikiNotes.get(key) === pending) wikiNotes.delete(key); },
+      );
     }
     return pending;
+  };
+  const refresh = () => {
+    if (disposed) return;
+    images.clear();
+    wikiNotes.clear();
+    for (const subscription of imageWatches.values()) subscription.retry();
+    reload();
   };
   const wikiImage = async (target: string) => {
     const at = await resolveWiki(target);
@@ -1153,6 +1194,18 @@ export function markdownPreview(context: UiContext, file: FileClick, navigate: (
     dom.addEventListener('keydown', event => { if (event.key === 'Enter') follow(event); }, capture);
     return { destroy: () => events.abort() };
   });
-  return [previewDecorations, followLinks, markdownPreviewKeys, tableGutter, numberBaselines, EditorView.lineWrapping,
-    previewImageSource.of(loadImage), previewWikiSource.of(wikiImage), imageLayout.of([])];
+  const imageViewLifecycle = ViewPlugin.define(view => {
+    views.add(view);
+    return {
+      destroy: () => {
+        views.delete(view);
+        if (!views.size) dispose();
+      },
+    };
+  });
+  return {
+    extensions: [imageRevision, previewDecorations, followLinks, imageViewLifecycle, markdownPreviewKeys, tableGutter, numberBaselines, EditorView.lineWrapping,
+      previewImageSource.of(loadImage), previewWikiSource.of(wikiImage), imageLayout.of([])],
+    refresh,
+  };
 }
