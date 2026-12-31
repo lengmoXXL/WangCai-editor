@@ -806,3 +806,19 @@ test('a change reaches only watchers of the same path on the same machine', asyn
     await dispose();
   }
 });
+
+test('resolve-wiki without a workspace starts no machine connection', async t => {
+  const handlers = new Map();
+  const connect = t.mock.fn();
+  const dispose = activate({
+    host: { config: {}, dataDirectory },
+    ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
+    connect,
+  });
+  try {
+    assert.equal(await handlers.get('resolve-wiki')({
+      machine: { id: 'local' }, base: '/work/notes/note.md', target: 'Other',
+    }), null);
+    assert.equal(connect.mock.callCount(), 0);
+  } finally { await dispose(); }
+});
