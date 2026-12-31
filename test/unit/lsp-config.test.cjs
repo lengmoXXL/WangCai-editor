@@ -39,7 +39,7 @@ const mainWith = (config, machine) => {
     ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
     async connect() { return machine(); },
   });
-  return { open: handlers.get('lsp-open'), dispose };
+  return { open: (options) => handlers.get('lsp-open')({ ...options, owner: 'test-window' }), dispose };
 };
 
 test('the workspace directory is the root, and the configured settings travel with the session', async () => {

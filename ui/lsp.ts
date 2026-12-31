@@ -640,6 +640,8 @@ export type DisplayedFile = OpenOptions & { reading: boolean };
 
 // Create a new client on restart. The LSP package has no client reset operation.
 export class LanguageServices {
+  // The main process shares its session table across windows, so this window token keeps its processes separate.
+  private readonly owner = crypto.randomUUID();
   // A failed file can still need a retry after the last user of a replacement process leaves.
   private servers = new Map<string, ServerGroup>();
   private byFile = new Map<string, { session: Session; options: OpenOptions }>();
@@ -704,7 +706,7 @@ export class LanguageServices {
     };
     // Automatic attempts preserve the exit diagnostic. An explicit open reports its launch failure.
     try {
-      const info = await this.context.ui.request<LspSession | null>('lsp-open', options)
+      const info = await this.context.ui.request<LspSession | null>('lsp-open', { ...options, owner: this.owner })
         .catch((problem: unknown) => {
           if (!automatic && needed()) this.missing.set(key, { error: errorMessage(problem), language: options.language });
           return null;

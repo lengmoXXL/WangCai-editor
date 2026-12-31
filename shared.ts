@@ -8,6 +8,8 @@ export type Cursor = FileClick & { line: number; column: number };
 
 // `workspace` is the directory of the workspace the file is shown in, on the file's own machine, when there is one.
 export type OpenOptions = { machine: FileClick['machine']; path: string; language: string; workspace?: string };
+// `owner` is the window token that keeps each window's language server processes separate.
+export type LspOpenOptions = OpenOptions & { owner: string };
 export type LspProcess = { session: string; generation: number };
 export type LspSession = LspProcess & {
   server: string; root: string; exit?: { code?: number };

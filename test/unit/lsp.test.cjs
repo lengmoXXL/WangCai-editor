@@ -123,7 +123,7 @@ test('disabled and unsupported languages skip the machine connection', async t =
   try {
     const open = handlers.get('lsp-open');
     for (const [language, path] of [['python', '/work/main.py'], ['css', '/work/site.css']]) {
-      assert.equal(await open({ machine: { id: 'local' }, path, language }), null);
+      assert.equal(await open({ machine: { id: 'local' }, path, language, owner: 'test-window' }), null);
     }
     assert.equal(connect.mock.callCount(), 0);
   } finally { await dispose(); }
@@ -150,10 +150,11 @@ test('restarting Python rechecks its configured executables after uninstall', as
   });
   try {
     const file = { machine: { id: 'local' }, path: '/work/file.py', language: 'python' };
-    const first = await handlers.get('lsp-open')(file);
+    const open = (options) => handlers.get('lsp-open')({ ...options, owner: 'test-window' });
+    const first = await open(file);
     await handlers.get('lsp-close')(first);
     available.delete('pyright-langserver');
-    assert.equal((await handlers.get('lsp-open')(file)).server, 'pylsp');
+    assert.equal((await open(file)).server, 'pylsp');
     assert.deepEqual(launched, ['/bin/pyright-langserver', '/bin/pylsp']);
   } finally { await dispose(); }
 });
@@ -179,10 +180,59 @@ test('relative and absolute spellings of one project command share a server', as
   try {
     const open = handlers.get('lsp-open');
     const [c, cpp] = await Promise.all(['c', 'cpp'].map(language =>
-      open({ machine: { id: 'local' }, path: `/project/src/main.${language}`, language })));
+      open({ machine: { id: 'local' }, path: `/project/src/main.${language}`, language, owner: 'test-window' })));
     assert.equal(c.generation, cpp.generation);
     assert.equal(spawned, 1);
   } finally { await dispose(); }
+});
+
+test('windows with separate tokens get their own server process for the same project', async () => {
+  const handlers = new Map();
+  let spawned = 0;
+  const dispose = activate({
+    host: { dataDirectory, config: {} },
+    ui: { handle(name, fn) { handlers.set(name, fn); return () => handlers.delete(name); } },
+    async connect() { return {
+      disconnect() {}, onState(fn) { fn({ status: 'connected' }); return () => {}; },
+      fs: { async stat(path) { return path === '/project/.git' ? { isDirectory: true } : null; } },
+      subprocess: {
+        async exec(_program, args) { return { code: 0, stdout: Buffer.from(`/bin\0${args.at(-1)}\n`) }; },
+        async spawn() { return { id: String(++spawned) }; },
+        async attach() { return { onData() {}, onExit() { return () => {}; } }; }, async close() {},
+      },
+    }; },
+  });
+  try {
+    const open = handlers.get('lsp-open');
+    const file = { machine: { id: 'local' }, path: '/project/src/main.c', language: 'c' };
+    const first = await open({ ...file, owner: 'one' });
+    const same = await open({ ...file, owner: 'one' });
+    const other = await open({ ...file, owner: 'two' });
+    assert.equal(first.generation, same.generation);
+    assert.notEqual(first.generation, other.generation);
+    assert.equal(spawned, 2);
+  } finally { await dispose(); }
+});
+
+test('each window sends its own token when opening a language server', async () => {
+  const file = { machine: { id: 'local' }, path: '/work/file.ts', language: 'typescript' };
+  const other = { ...file, path: '/work/other.ts' };
+  const owners = [];
+  const make = () => new LanguageServices({ ...reporting(), ui: {
+    subscribe() { return () => {}; },
+    async request(name, params) {
+      if (name === 'lsp-open') { owners.push(params.owner); return null; }
+    },
+  } }, () => [file, other]);
+  const first = make(), second = make();
+  try {
+    await first.open(file);
+    await first.open(other);
+    await second.open(file);
+    assert.ok(typeof owners[0] === 'string' && owners[0].length > 0);
+    assert.equal(owners[0], owners[1]);
+    assert.notEqual(owners[0], owners[2]);
+  } finally { first.dispose(); second.dispose(); }
 });
 
 test('a server whose stream is unavailable is closed before a replacement starts', async () => {
@@ -214,7 +264,7 @@ test('a server whose stream is unavailable is closed before a replacement starts
     ui: { handle(name, handler) { handlers.set(name, handler); return () => handlers.delete(name); }, publish() {} },
     async connect() { references++; return connection; },
   });
-  const open = handlers.get('lsp-open');
+  const open = (options) => handlers.get('lsp-open')({ ...options, owner: 'test-window' });
   const file = { machine: { id: 'local' }, path: '/project/test.c', language: 'c' };
   try {
     await assert.rejects(open(file), /connection lost/);
@@ -602,9 +652,14 @@ test('closing the last tab retires a server whose initial open is still pending'
   const services = new LanguageServices({ ...reporting(), ui: {
     subscribe() { return () => {}; },
     async request(method, params) {
+      if (method === 'lsp-open') {
+        const { owner, ...rest } = params;
+        assert.ok(typeof owner === 'string' && owner.length > 0);
+        calls.push([method, rest]);
+        if (rest.path === '/online.c') return { session: 'online', generation: 1, root: '/', server: 'clangd' };
+        return reply.promise;
+      }
       calls.push([method, params]);
-      if (method === 'lsp-open' && params.path === '/online.c') return { session: 'online', generation: 1, root: '/', server: 'clangd' };
-      if (method === 'lsp-open') return reply.promise;
     },
   } }, () => shown);
   await services.open(online);

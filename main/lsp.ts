@@ -2,7 +2,7 @@ import { posix } from 'node:path';
 import type { MachineConnection, Process } from '@lengmoxxl/sdk';
 import type { MainContext } from '@lengmoxxl/sdk/channel';
 import { findRoot, locate, type machineAccess } from './machines';
-import { errorMessage, machineKey, type LspProcess, type LspData, type LspSession, type OpenOptions, type Settings } from '../shared';
+import { errorMessage, machineKey, type LspOpenOptions, type LspProcess, type LspData, type LspSession, type Settings } from '../shared';
 
 type LanguageServer = { commands: string[][]; markers: string[] };
 
@@ -119,7 +119,7 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
     .replace(/\*/g, '[^/]*')
     .replace(/\0/g, '.*') + '(?:/.*)?$').test(path));
 
-  const open = async ({ machine, path, language, workspace }: OpenOptions) => {
+  const open = async ({ machine, path, language, workspace, owner }: LspOpenOptions) => {
     const override = settings.lsp?.[language];
     if (override === false) return null;
     const builtin = languageServers[language];
@@ -142,7 +142,8 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
         : override?.initializationOptions;
       // Languages can share a command; what else differs between them still needs a process of its own.
       const shape = JSON.stringify([override?.env, initializationOptions, override?.settings, override?.diagnostics, override?.timeout]);
-      const session = `${machineKey(machine)}|${JSON.stringify([executable, ...located.args])}|${root}|${shape}`;
+      // A language server process serves one LSP session, so the window token separates each window's processes.
+      const session = `${owner}|${machineKey(machine)}|${JSON.stringify([executable, ...located.args])}|${root}|${shape}`;
       const existing = sessions.get(session);
       if (existing) return existing.info;
       let start = starts.get(session);
