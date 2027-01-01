@@ -63,6 +63,9 @@ test('Tab completes a unique path and offers matching options to choose with the
   await box.fill('notes/ins');
   await box.press('Tab');
   await until(async () => (await box.inputValue()) === 'notes/inside.txt');
+  await box.fill('~/not');
+  await box.press('Tab');
+  await until(async () => (await box.inputValue()) === '~/notes/');
   await box.fill(join(home, 'al'));
   await box.press('Tab');
   const list = panel.getByRole('listbox', { name: '路径补全' });
@@ -92,6 +95,10 @@ test('Tab completes a unique path and offers matching options to choose with the
   await list.waitFor();
   await list.getByRole('option', { name: 'alpha.md', exact: true }).click();
   await codeShowing(panel, '# Alpha').waitFor();
+  await box.fill('~/notes/inside.txt');
+  await box.press('Enter');
+  await codeShowing(panel, 'inside').waitFor();
+  await until(async () => (await box.inputValue()) === join(folder, 'inside.txt'));
   await box.fill('git://example');
   await page.keyboard.press('Tab');
   await until(() => box.evaluate(el => document.activeElement !== el));

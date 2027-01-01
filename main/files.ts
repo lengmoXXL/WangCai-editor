@@ -29,6 +29,21 @@ exit 1`, 'sh', ...entries], { cwd: '/' });
   }
 }
 
+// `~` names the machine's own home, not the window process's.
+const namesHome = (path: string) => path === '~' || path.startsWith('~/');
+async function homeDirectory(connection: MachineConnection) {
+  const result = await connection.subprocess.exec('/bin/sh', ['-c', 'printf %s "$HOME"'], { cwd: '/' });
+  if (result.code !== 0) throw new Error(Buffer.from(result.stderr).toString().trim() || `无法确定主目录（退出码 ${result.code}）`);
+  const home = Buffer.from(result.stdout).toString('utf8');
+  if (!posix.isAbsolute(home)) throw new Error('无法确定主目录');
+  return posix.normalize(home).replace(/\/+$/, '') || '/';
+}
+const homeRemainder = (path: string) => path.slice(2).replace(/^\/+/, '');
+const expandHome = async (connection: MachineConnection, path: string) => {
+  const home = await homeDirectory(connection);
+  return path === '~' ? home : posix.resolve(home, homeRemainder(path) || '.');
+};
+
 // The size of a file on the machine, without reading it: the node's own stat says only whether it is a directory.
 async function fileSize(connection: MachineConnection, path: string) {
   const sized = await connection.subprocess.exec('/bin/sh', ['-c', 'stat -c %s -- "$1" 2>/dev/null || stat -f %z -- "$1" 2>/dev/null', 'sh', path], { cwd: '/' });
@@ -147,7 +162,8 @@ export function registerFiles(context: MainContext, { withConnection }: ReturnTy
       })),
     context.ui.handle('resolve', ({ machine, path, workspaceId, base }: { machine: FileClick['machine']; path?: string; workspaceId?: string; base?: string }) =>
       withConnection(machine, async (connection) => {
-        const target = path === undefined ? await context.request<string>(workspaceAlias, 'cwd', { workspaceId }) : posix.resolve(base!, path);
+        const target = path === undefined ? await context.request<string>(workspaceAlias, 'cwd', { workspaceId })
+          : namesHome(path) ? await expandHome(connection, path) : posix.resolve(base!, path);
         const stat = await connection.fs.stat(target);
         if (!stat && path !== undefined) return { type: 'file', machine, path: target, missing: true };
         if (!stat) throw new Error(`路径不存在: ${target}`);
@@ -159,10 +175,13 @@ export function registerFiles(context: MainContext, { withConnection }: ReturnTy
   const completionCeiling = 200;
   handlers.push(context.ui.handle('complete-path', ({ machine, base, path }: { machine: FileClick['machine']; base: string; path: string }): Promise<PathCompletion[]> =>
     withConnection(machine, async (connection) => {
+      if (path === '~') return [{ name: '~', path: '~/', isDirectory: true }];
       const slash = path.lastIndexOf('/');
       const typedDirectory = slash < 0 ? '' : path.slice(0, slash + 1);
       const prefix = path.slice(slash + 1);
-      const directory = typedDirectory ? posix.resolve(base, typedDirectory) : posix.resolve(base);
+      const directory = namesHome(path)
+        ? posix.resolve(await homeDirectory(connection), homeRemainder(typedDirectory) || '.')
+        : typedDirectory ? posix.resolve(base, typedDirectory) : posix.resolve(base);
       let entries;
       try {
         entries = await connection.fs.readDirectory(directory);
