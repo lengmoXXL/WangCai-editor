@@ -17,7 +17,7 @@ import { cursorPosition, inserting, mapVimAction, restorePosition, viewChrome, v
 import { DiffView, parseGitUri } from './diff';
 import { fileBuffers, type OpenFile } from './files';
 import { Search, searchLocationKey } from './search';
-import { errorMessage, fileKey, type FileClick, type GitUri, type History, type HistoryEntry } from '../shared';
+import { errorMessage, fileKey, parseFileUri, type FileClick, type GitUri, type History, type HistoryEntry } from '../shared';
 import { Address, Glass, Navigation, Overlay, pageOf, writing, type Navigate, type PageProps } from './chrome';
 import './style.css';
 
@@ -653,7 +653,7 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
     };
     const navigate: Navigate = (file, departure) => {
       if (file.type === 'directory') {
-        void context.window.publish('onclick', file)
+        void context.window.publish('onclick', { ...file, type: 'file' })
           .catch((error: unknown) => context.notify.error(errorMessage(error)));
         return;
       }
@@ -789,17 +789,46 @@ export async function mount(_container: HTMLElement, context: UiContext) {
   });
   void context.global.publish('workspace:query', null)
     .catch((error: unknown) => context.notify.error(errorMessage(error)));
-  // External file clicks reuse the workspace tab when it is already mounted.
-  const off = context.window.subscribe<FileClick>('onclick', (file) => {
-    if (file.type !== 'file') return;
+  let disposed = false;
+  let clickRequest = 0;
+  const showClick = (file: FileClick) => {
+    if (disposed) return;
+    clickRequest++;
     const history = histories.get(activeWorkspaceId ?? '');
     const page = history && pages.get(history);
     if (page) page.navigate(file);
     else openTab(context, activeWorkspaceId, file);
     void context.window.publish('core:show-view', { plugin: identity.id })
       .catch((error: unknown) => context.notify.error(errorMessage(error)));
+  };
+  // External file clicks reuse the workspace tab when it is already mounted. A click names a path; the plugin that
+  // owns a file handles it, and a directory is the files plugin's.
+  const off = context.window.subscribe<FileClick & { uri?: string }>('onclick', (click) => {
+    if (click.type !== 'file') return;
+    let file: FileClick = click;
+    if (typeof click.uri === 'string') {
+      const parsed = parseFileUri(click.uri);
+      if (!parsed) return;
+      file = { ...click, path: parsed.path, line: click.line ?? parsed.line, column: click.column ?? parsed.column };
+    } else if (/^[a-z][\w+.-]*:\/\//i.test(file.path)) {
+      if (parseGitUri(file.path)) showClick(file);
+      return;
+    }
+    const request = ++clickRequest;
+    void context.ui.request<FileClick & { missing?: boolean }>('resolve', { machine: file.machine, path: file.path, base: '/' })
+      .then((resolved) => {
+        if (disposed || request !== clickRequest) return;
+        if (resolved.missing) { context.notify.error('文件不存在'); return; }
+        if (resolved.type === 'file') showClick({ ...file, path: resolved.path });
+      })
+      .catch((error: unknown) => {
+        if (disposed || request !== clickRequest) return;
+        context.log.warn(`Open file click: ${errorMessage(error)}`);
+      });
   });
   return () => {
+    disposed = true;
+    clickRequest++;
     offActive(); offTheme(); offModes();
     off();
     saveHistoryNow(context);

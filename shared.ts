@@ -1,6 +1,30 @@
 import type { FileClick, Profile } from '@lengmoxxl/sdk';
 export type { FileClick } from '@lengmoxxl/sdk';
 export const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+// The path a `file://` URI names, with a line suffix from the query or the path itself.
+export function parseFileUri(uri: string): { path: string; line?: number; column?: number } | undefined {
+  if (!/^file:\/\//i.test(uri)) return undefined;
+  let url: URL;
+  try { url = new URL(uri); } catch { return undefined; }
+  if (url.protocol !== 'file:') return undefined;
+  if (url.hostname && url.hostname.toLowerCase() !== 'localhost') return undefined;
+  let path: string;
+  try { path = decodeURIComponent(url.pathname); } catch { return undefined; }
+  const number = (value: string | null) => value !== null && /^\d+$/.test(value) && Number(value) > 0 ? Number(value) : undefined;
+  let line = number(url.searchParams.get('line'));
+  let column = number(url.searchParams.get('column'));
+  if (line === undefined) {
+    const suffix = /^(.*?):(\d+)(?::(\d+))?$/.exec(path);
+    if (suffix) {
+      path = suffix[1];
+      line = number(suffix[2]);
+      column = number(suffix[3] ?? null);
+    }
+  }
+  if (!path) return undefined;
+  return { path, line, column };
+}
 // Each side of a comparison has its own cursor and scroll position.
 export type HistoryEntry = FileClick & { top?: number; side?: 'a' | 'b' };
 export type History = { entries: HistoryEntry[]; index: number };
