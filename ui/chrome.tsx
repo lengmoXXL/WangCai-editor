@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { UiContext } from '@lengmoxxl/sdk/channel';
-import { directoryOf, errorMessage, type FileClick, type HistoryEntry, type SyntaxStatus } from '../shared';
+import { directoryOf, errorMessage, type FileClick, type HistoryEntry, type PathCompletion, type SyntaxStatus } from '../shared';
 
 // An explicit departure lets Back return to the jump site.
 export type Navigate = (file: HistoryEntry, departure?: HistoryEntry) => void;
@@ -18,15 +18,89 @@ export const Glass = ({ className }: { className?: string }) => (
 export function Address({ context, base, navigate, address, known }: { context: UiContext; base?: FileClick; navigate: (file: FileClick) => void; address?: string; known?: (path: string) => boolean }) {
   const shown = address ?? base?.path ?? '';
   const [path, setPath] = useState(shown);
+  const [completions, setCompletions] = useState<PathCompletion[]>([]);
+  const [chosen, setChosen] = useState(0);
+  const [menuWidth, setMenuWidth] = useState(420);
   const request = useRef(0);
-  useEffect(() => { setPath(shown); return () => { request.current++; }; }, [shown]);
-  return <form className="editor-address" onSubmit={(event) => {
-    event.preventDefault();
-    if (!base || !path) return;
-    // A git URI identifies a comparison outside the filesystem namespace.
-    if (path.startsWith('git://')) { navigate({ type: 'file', machine: base.machine, path }); return; }
+  const completionRequest = useRef(0);
+  const pendingInput = useRef<string>(undefined);
+  const tabThrough = useRef<string>(undefined);
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  useEffect(() => {
+    setPath(shown);
+    setCompletions([]);
+    setChosen(0);
+    pendingInput.current = undefined;
+    tabThrough.current = undefined;
+    completionRequest.current++;
+    return () => { request.current++; completionRequest.current++; };
+  }, [shown]);
+  useEffect(() => {
+    list.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [chosen, completions]);
+  const applyPath = (value: string) => {
+    request.current++;
+    setPath(value);
+  };
+  const complete = () => {
+    if (!base) return;
+    const id = ++completionRequest.current;
+    const value = path;
+    void context.ui.request<PathCompletion[]>('complete-path', { machine: base.machine, base: directoryOf(base), path: value })
+      .then((items) => {
+        if (id !== completionRequest.current) return;
+        if (items.length === 1) {
+          pendingInput.current = undefined;
+          setCompletions([]);
+          setChosen(0);
+          if (items[0].path === value) {
+            tabThrough.current = value;
+          } else {
+            tabThrough.current = undefined;
+            applyPath(items[0].path);
+          }
+          requestAnimationFrame(() => {
+            const field = input.current;
+            if (field === document.activeElement) field?.setSelectionRange(field.value.length, field.value.length);
+          });
+        } else if (items.length > 1) {
+          const editor = input.current?.closest('.editor')?.getBoundingClientRect();
+          const field = input.current?.getBoundingClientRect();
+          setMenuWidth(editor && field ? Math.min(420, Math.max(160, editor.right - field.left - 8)) : 420);
+          pendingInput.current = value;
+          tabThrough.current = undefined;
+          setCompletions(items);
+          setChosen(0);
+        } else {
+          pendingInput.current = undefined;
+          tabThrough.current = value;
+          setCompletions([]);
+          setChosen(0);
+        }
+      })
+      .catch((problem: unknown) => {
+        if (id !== completionRequest.current) return;
+        tabThrough.current = value;
+        setCompletions([]);
+        setChosen(0);
+        context.log.warn(`路径补全失败：${errorMessage(problem)}`);
+      });
+  };
+  const submit = (value: string) => {
+    if (!base || !value) return;
     const id = ++request.current;
-    void context.ui.request<FileClick & { missing?: boolean }>('resolve', { machine: base.machine, path, base: directoryOf(base) })
+    const baseDirectory = directoryOf(base);
+    if (path !== value) setPath(value);
+    completionRequest.current++;
+    pendingInput.current = undefined;
+    tabThrough.current = undefined;
+    setCompletions([]);
+    setChosen(0);
+    // A git URI identifies a comparison outside the filesystem namespace.
+    if (value.startsWith('git://')) { navigate({ type: 'file', machine: base.machine, path: value }); return; }
+    void context.ui.request<FileClick & { missing?: boolean }>('resolve', { machine: base.machine, path: value, base: baseDirectory })
       .then((file) => {
         if (id !== request.current) return;
         // A path this tab has never shown is checked; one it has shown before opens even when it is gone now.
@@ -34,12 +108,72 @@ export function Address({ context, base, navigate, address, known }: { context: 
         navigate(file);
       })
       .catch((problem: unknown) => { if (id === request.current) { context.notify.error(errorMessage(problem)); setPath(shown); } });
-  }}>
-    <input className="editor-path" aria-label="路径" title={shown} value={path} spellCheck={false}
-      onFocus={(event) => event.currentTarget.select()}
-      onChange={(event) => { request.current++; setPath(event.target.value); }}
-      onKeyDown={(event) => { if (event.key === 'Escape') { request.current++; setPath(shown); } }} />
-  </form>;
+  };
+  return <div className="editor-address">
+    <form className="editor-path-form" onSubmit={(event) => {
+      event.preventDefault();
+      submit(completions.length ? completions[chosen]?.path ?? path : path);
+    }}>
+      <input ref={input} className="editor-path" aria-label="路径" title={shown} value={path} spellCheck={false}
+        aria-autocomplete="list"
+        aria-controls={completions.length ? listId : undefined}
+        aria-activedescendant={completions.length ? `${listId}-${chosen}` : undefined}
+        onFocus={(event) => event.currentTarget.select()}
+        onChange={(event) => {
+          request.current++;
+          completionRequest.current++;
+          pendingInput.current = undefined;
+          tabThrough.current = undefined;
+          setPath(event.target.value);
+          setCompletions([]);
+          setChosen(0);
+        }}
+        onBlur={() => {
+          completionRequest.current++;
+          pendingInput.current = undefined;
+          tabThrough.current = undefined;
+          setCompletions([]);
+          setChosen(0);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            request.current++;
+            completionRequest.current++;
+            tabThrough.current = undefined;
+            if (completions.length) {
+              if (pendingInput.current !== undefined) setPath(pendingInput.current);
+              pendingInput.current = undefined;
+              setCompletions([]);
+              setChosen(0);
+            } else {
+              setPath(shown);
+            }
+            return;
+          }
+          if (event.key === 'Tab' && !event.shiftKey && base && !path.startsWith('git://')
+            && (completions.length > 0 || (path !== shown && tabThrough.current !== path))) {
+            event.preventDefault();
+            complete();
+            return;
+          }
+          if (completions.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+            event.preventDefault();
+            completionRequest.current++;
+            const index = Math.min(Math.max(chosen + (event.key === 'ArrowDown' ? 1 : -1), 0), completions.length - 1);
+            setChosen(index);
+            if (index !== chosen) applyPath(completions[index].path);
+          }
+        }} />
+    </form>
+    {completions.length > 0 && <div ref={list} className="editor-path-options" id={listId} role="listbox" aria-label="路径补全" style={{ maxWidth: menuWidth }}>
+      {completions.map((item, index) => <button key={item.path} id={`${listId}-${index}`} type="button" role="option"
+        className="editor-path-option" aria-selected={index === chosen}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => submit(item.path)}>
+        {item.name}{item.isDirectory ? '/' : ''}
+      </button>)}
+    </div>}
+  </div>;
 }
 
 function SyntaxIndicator({ context, path }: { context: UiContext; path: string }) {

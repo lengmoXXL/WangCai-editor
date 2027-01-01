@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import { workspaceAlias, type MachineConnection, type FileChanges } from '@lengmoxxl/sdk';
 import type { MainContext } from '@lengmoxxl/sdk/channel';
-import { errorMessage, fileKey, type FileClick, type ImageBytes, type ReadResult } from '../shared';
+import { errorMessage, fileKey, type FileClick, type ImageBytes, type PathCompletion, type ReadResult } from '../shared';
 import type { machineAccess } from './machines';
 import { listFiles } from './search';
 
@@ -155,6 +155,28 @@ export function registerFiles(context: MainContext, { withConnection }: ReturnTy
         return { type: stat.isDirectory ? 'directory' : 'file', machine, path: target };
       })),
   ];
+
+  const completionCeiling = 200;
+  handlers.push(context.ui.handle('complete-path', ({ machine, base, path }: { machine: FileClick['machine']; base: string; path: string }): Promise<PathCompletion[]> =>
+    withConnection(machine, async (connection) => {
+      const slash = path.lastIndexOf('/');
+      const typedDirectory = slash < 0 ? '' : path.slice(0, slash + 1);
+      const prefix = path.slice(slash + 1);
+      const directory = typedDirectory ? posix.resolve(base, typedDirectory) : posix.resolve(base);
+      let entries;
+      try {
+        entries = await connection.fs.readDirectory(directory);
+      } catch {
+        // A missing or unreadable directory has no completions; the path field itself stays editable.
+        return [];
+      }
+      const includeHidden = prefix.startsWith('.');
+      return entries
+        .filter(entry => entry.name !== '.' && entry.name !== '..' && entry.name.startsWith(prefix) && (includeHidden || !entry.name.startsWith('.')))
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .slice(0, completionCeiling)
+        .map(entry => ({ name: entry.name, path: `${typedDirectory}${entry.name}${entry.isDirectory ? '/' : ''}`, isDirectory: entry.isDirectory }));
+    })));
 
   const imageCeiling = 10 * 1024 * 1024;
   handlers.push(context.ui.handle('read-image', ({ machine, path }: { machine: FileClick['machine']; path: string }): Promise<ImageBytes> =>

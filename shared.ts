@@ -23,6 +23,8 @@ export type SearchHit = { path: string; line: number; column: number; text: stri
 
 // Local images cross the same JSON channel.
 export type ImageBytes = { mime: string; data: string };
+// A completion preserves the style the path was typed in and marks a directory with a trailing slash.
+export type PathCompletion = { name: string; path: string; isDirectory: boolean };
 
 // What reading a file ends in: its text, a file that is not there, a file the preview draws instead, or why it cannot be shown.
 export type ReadResult = { text: string } | { missing: true } | { preview: true } | { reason: string } | { notText: string };

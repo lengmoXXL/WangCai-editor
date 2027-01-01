@@ -37,6 +37,67 @@ test('a path typed in the address box survives the workspace being read again', 
   assert.deepEqual(errors, []);
 }));
 
+test('Tab completes a unique path and offers matching options to choose with the arrow keys', { timeout: 120000 }, () => withWindow('wangcai-editor-path-completion', lists, async ({ home, page, errors }) => {
+  const folder = join(home, 'notes');
+  mkdirSync(folder);
+  const alpha = join(home, 'alpha.md'), alpine = join(home, 'alpine.md');
+  writeFileSync(alpha, '# Alpha\n');
+  writeFileSync(alpine, '# Alpine\n');
+  writeFileSync(join(folder, 'inside.txt'), 'inside\n');
+  await openEditorWorkspace(page);
+  const panel = shownPanel(page);
+  const box = panel.getByRole('textbox', { name: '路径', exact: true });
+  await waitForPath(panel, home);
+  // An untouched workspace path lets Tab move focus on instead of trapping it in the field.
+  await box.focus();
+  await page.keyboard.press('Tab');
+  await until(() => box.evaluate(el => document.activeElement !== el));
+  await box.fill('no-such-prefix');
+  await box.press('Tab');
+  await page.waitForTimeout(300);
+  await box.press('Tab');
+  await until(() => box.evaluate(el => document.activeElement !== el));
+  await box.fill(join(home, 'not'));
+  await box.press('Tab');
+  await until(async () => (await box.inputValue()) === `${folder}/`);
+  await box.fill('notes/ins');
+  await box.press('Tab');
+  await until(async () => (await box.inputValue()) === 'notes/inside.txt');
+  await box.fill(join(home, 'al'));
+  await box.press('Tab');
+  const list = panel.getByRole('listbox', { name: '路径补全' });
+  await list.waitFor();
+  const options = list.getByRole('option');
+  await until(async () => (await options.allInnerTexts()).join('|') === 'alpha.md|alpine.md');
+  assert.equal(await options.nth(0).getAttribute('aria-selected'), 'true');
+  await box.press('ArrowDown');
+  await until(async () => (await options.nth(1).getAttribute('aria-selected')) === 'true');
+  await until(async () => (await box.inputValue()) === alpine);
+  await box.press('Escape');
+  await until(async () => (await list.count()) === 0);
+  await until(async () => (await box.inputValue()) === join(home, 'al'));
+  await box.press('Tab');
+  await list.waitFor();
+  await until(async () => (await options.allInnerTexts()).join('|') === 'alpha.md|alpine.md');
+  await box.press('ArrowDown');
+  await until(async () => (await options.nth(1).getAttribute('aria-selected')) === 'true');
+  await until(async () => (await box.inputValue()) === alpine);
+  await box.press('Enter');
+  await codeShowing(panel, '# Alpine').waitFor();
+  await until(async () => (await box.inputValue()) === alpine);
+  assert.equal(await list.count(), 0);
+  // A click on an option opens that choice, and Tab still leaves a git URI untouched.
+  await box.fill(join(home, 'al'));
+  await box.press('Tab');
+  await list.waitFor();
+  await list.getByRole('option', { name: 'alpha.md', exact: true }).click();
+  await codeShowing(panel, '# Alpha').waitFor();
+  await box.fill('git://example');
+  await page.keyboard.press('Tab');
+  await until(() => box.evaluate(el => document.activeElement !== el));
+  assert.deepEqual(errors, []);
+}));
+
 test('a file link opens as its text, and a path that cannot be read says so', { timeout: 180000 }, () => withWindow('wangcai-editor-open', lists, async ({ home, page, errors }) => {
   const code = join(home, 'sample.ts');
   const markdown = join(home, '说明 file.md');
