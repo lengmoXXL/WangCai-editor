@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { basename, join } = require('node:path');
 const { backButton, clickFile, closeWorkspace, codeShowing, codeSurface, cursorAt, diagnostics, dismiss, dismissSearch, editorFocused, hoverTips, landedOn, lineBoxes, lineShown, lists, lspDetail, lspDot, machine, notification, noServerReason, placeFileName, placeList, placeRows, placeText, queryApplied, search, searchInput, searchMarks, searchPanel, searchRowEntries, searchRowNamed, selectionMarks, showFile, shownPanel, showWritten, storedHistory, submitSearch, typeInto, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
-const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
+const { until } = require('@lengmoxxl/wangcai-testkit');
+const { withWindow } = require('./shared-app.cjs');
 const { areaNameAt, flatBody, flatNames, flatServer, languageServers, openRust, openTs, serverFor, treeBody, treeNames, treeServer, messageServer, serverSaid } = require('./lsp-fixtures.cjs');
 
 const shapesName = 'shapes';
@@ -41,11 +42,15 @@ const jumpForwardKey = 'Control+i';
 const pickerKey = 'Control+f';
 const shapeBlock = `${interfaceLine}\n  ${areaToken}(): number;\n}\n\n${classLine}\n  ${areaToken}(): number {\n    return 4;\n  }\n}`;
 const shapesBody = `${answerLine}\n\n${shapeBlock}\n`;
-const mainBody = `import { ${shapeToken}, ${squareToken}, ${answerToken} } from "./${shapesName}";\n\n${firstLine}\n${subjectLine}\n`;
+// A type error the server can see at once: its underline says the project has been read, so a jump pressed after it is answered.
+const readyLine = "const ready: number = 'x';";
+const mainBody = `import { ${shapeToken}, ${squareToken}, ${answerToken} } from "./${shapesName}";\n\n${firstLine}\n${subjectLine}\n${readyLine}\n`;
 const openShapes = async (home, page) => {
   const shapes = join(home, `${shapesName}.ts`);
   writeFileSync(shapes, shapesBody);
-  return { main: await openTs(home, page, mainBody, subjectLine), shapes };
+  const main = await openTs(home, page, mainBody, subjectLine);
+  await diagnostics(shownPanel(page)).first().waitFor({ timeout: 60000 });
+  return { main, shapes };
 };
 
 test('references in same-named files show the directories that distinguish them', () => withWindow('wangcai-editor-lsp-paths', lists, async ({ home, page, errors }) => {
@@ -506,7 +511,7 @@ test('going back to a file reuses the document the server already has open', { t
   assert.deepEqual(documents(), ['didOpen main.ts', 'didOpen target.ts']);
   assert.equal(events().filter((event) => event.startsWith('request')).length, 2);
   // Once the file has been left for the whole retention window, the server is told to close it.
-  await until(async () => documents().includes('didClose main.ts'));
+  await until(async () => documents().includes('didClose main.ts'), { timeout: 90000, unbounded: true });
   assert.deepEqual(documents(), ['didOpen main.ts', 'didOpen target.ts', 'didClose main.ts']);
   assert.deepEqual(errors, []);
 }));
@@ -597,7 +602,8 @@ test('Back from a definition restores the viewport of the visit that requested i
   writeFileSync(shapes, answerLine);
   const first = `import { ${answerToken} } from "./${shapesName}";`;
   const line = 230;
-  const main = await openTs(home, page, first + '\n'.repeat(line - 1) + firstLine + '\n'.repeat(60), first);
+  const main = await openTs(home, page, `${first}\n${readyLine}\n${'\n'.repeat(line - 3)}${firstLine}\n${'\n'.repeat(60)}`, first);
+  await diagnostics(shownPanel(page)).first().waitFor({ timeout: 60000 });
   await clickFile(page, { type: 'file', machine, path: main, line });
   await landedOn(page, main, firstLine);
   const scroller = shownPanel(page).locator('.cm-scroller');

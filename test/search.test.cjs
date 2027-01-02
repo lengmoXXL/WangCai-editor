@@ -4,7 +4,8 @@ const { mkdirSync, unlinkSync, writeFileSync } = require('node:fs');
 const { basename, join } = require('node:path');
 const { buildSync } = require('esbuild');
 const { clickFile, codeShowing, dismissSearch, editorFocused, fileSearchEmpty, goToPath, landedOn, lists, machine, openEditorWorkspace, openSearch, queryApplied, search, searchInput, searchMarks, searchPanel, searchRow, searchRowEntries, searchRows, shownPanel, shows, showWritten, storedHistory, submitSearch, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
-const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
+const { until } = require('@lengmoxxl/wangcai-testkit');
+const { withHome, withWindow } = require('./shared-app.cjs');
 
 const rowLimit = 200;
 

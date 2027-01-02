@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { clickFile, codeShowing, codeSurface, editorTab, lists, machine, notification, openEditorWorkspace, refreshButton, shownPanel, shows, showWritten, workspaceTabs } = require('./editor-ui.cjs');
-const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
+const { until } = require('@lengmoxxl/wangcai-testkit');
+const { withWindow } = require('./shared-app.cjs');
 
 // The file both cases open, and the text it is opened with.
 const sampleFile = 'sample.ts';

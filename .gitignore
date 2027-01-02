@@ -9,3 +9,4 @@ ui.css
 ui.css.map
 test/output/
 .tree-sitter-build/
+!test/mock-workspace/main.cjs

@@ -5,7 +5,8 @@ const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { createServer } = require('node:http');
 const { dirname, join } = require('node:path');
 const { once } = require('node:events');
-const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
+const { until } = require('@lengmoxxl/wangcai-testkit');
+const { withHome, withWindow } = require('./shared-app.cjs');
 const { clickFile, collectErrors, editorTab, lineBoxes, lists, machine, notification, openEditorWorkspace, shownPanel, showWritten } = require('./editor-ui.cjs');
 const previousLanguageTable = require('./fixtures/tree-sitter-defaults-before-expansion.json');
 

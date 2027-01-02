@@ -750,7 +750,19 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
       render();
       void context.ui.request<FileClick>('resolve', value)
         .then(resolved => { if (request === scopeRequest) finishScope(resolved); })
-        .catch((problem: unknown) => { if (request === scopeRequest) { scopeFailed = true; context.notify.error(errorMessage(problem)); finishScope(undefined); } });
+        .catch((problem: unknown) => {
+          if (request !== scopeRequest) return;
+          // A reannouncement during an outage cannot resolve; the workspace already shown stays where it was.
+          if (workspace !== undefined) {
+            context.log.warn(`Workspace scope: ${errorMessage(problem)}`);
+            loading = false;
+            render();
+            return;
+          }
+          scopeFailed = true;
+          context.notify.error(errorMessage(problem));
+          finishScope(undefined);
+        });
     };
     const offWorkspace = context.global.subscribe<WorkspaceActive | null>('workspace:active', value => {
       if (workspaceId !== undefined && value && value.workspaceId !== workspaceId) {
@@ -818,12 +830,13 @@ export async function mount(_container: HTMLElement, context: UiContext) {
     void context.ui.request<FileClick & { missing?: boolean }>('resolve', { machine: file.machine, path: file.path, base: '/' })
       .then((resolved) => {
         if (disposed || request !== clickRequest) return;
-        if (resolved.missing) { context.notify.error('文件不存在'); return; }
         if (resolved.type === 'file') showClick({ ...file, path: resolved.path });
       })
       .catch((error: unknown) => {
         if (disposed || request !== clickRequest) return;
         context.log.warn(`Open file click: ${errorMessage(error)}`);
+        // A failed lookup still names a file the page can report on when it reads it.
+        showClick(file);
       });
   });
   return () => {

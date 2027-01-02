@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const { join } = require('node:path');
 const { readFileSync } = require('node:fs');
 const { activeLineBox, drawnLines, editorFocused, lineBoxes, lists, selectionMarks, shownPanel, showWritten } = require('./editor-ui.cjs');
-const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
+const { until } = require('@lengmoxxl/wangcai-testkit');
+const { withWindow } = require('./shared-app.cjs');
 
 const answerLine = 'export const answer = 42;';
 const answerBody = `${answerLine}\n`;

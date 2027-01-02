@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const { chmodSync, mkdirSync, readFileSync, statSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { backButton, clickFile, codeContent, codeShowing, dirtyMark, drawnLines, lists, machine, notification, openEditorWorkspace, refreshButton, selectionMarks, showAfter, showFile, shownPanel, showWritten, typeInto } = require('./editor-ui.cjs');
-const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
+const { until } = require('@lengmoxxl/wangcai-testkit');
+const { withWindow } = require('./shared-app.cjs');
 
 // The keys that used to write the file, and which now do nothing: the buffer is written back on its own.
 const saveKey = 'Control+s';

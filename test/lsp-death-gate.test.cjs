@@ -37,7 +37,8 @@ test('a restart asked for across a node outage leaves one server, the old one ki
   const exited = once(pause, 'close');
   try {
     await Promise.race([once(pause.stdout, 'data'), exited.then(() => { throw new Error('outage fixture exited before pausing the node'); })]);
-    await until(async () => (await localMachineState(page))?.status === 'connecting', { timeout: 60000 });
+    // Detecting a paused node can take longer than the shared wait cap; this wait keeps its own bound.
+    await until(async () => (await localMachineState(page))?.status === 'connecting', { timeout: 60000, unbounded: true });
     await lspDot(panel, 'open').click();
     await lspDot(panel, 'missing').waitFor();
     assert.deepEqual(languageServers(home), [old], 'a server started while the old one was unconfirmed');
@@ -47,7 +48,9 @@ test('a restart asked for across a node outage leaves one server, the old one ki
     assert.equal(code, 0, 'the outage fixture failed');
   }
   await until(() => !languageServers(home).includes(old), { timeout: 60000 });
-  await lspDot(panel, 'missing').click();
+  // The workspace announcement after the reconnect can start the replacement on its own; otherwise the dot does.
+  const missing = lspDot(panel, 'missing');
+  if (await missing.isVisible()) await missing.click({ timeout: 5000 }).catch(() => {});
   await until(() => {
     const now = languageServers(home);
     return now.length === 1 && now[0] !== old;

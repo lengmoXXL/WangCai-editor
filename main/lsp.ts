@@ -19,7 +19,7 @@ const languageServers: Record<string, string[][]> = {
 };
 
 type Spawned = { connection: MachineConnection; id: string; release: () => void };
-type Running = Spawned & { handle: Process; info: LspSession };
+type Running = Spawned & { handle: Process; info: LspSession; nodeGeneration?: number };
 
 export function registerLanguageServers(context: MainContext, machines: ReturnType<typeof machineAccess>) {
   const sessions = new Map<string, Running>();
@@ -138,7 +138,30 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
       // A language server process serves one LSP session, so the window token separates each window's processes.
       const session = `${owner}|${machineKey(machine)}|${JSON.stringify([executable, ...located.args])}|${root}|${shape}`;
       const existing = sessions.get(session);
-      if (existing) return existing.info;
+      if (existing) {
+        const nodeGeneration = connection.state?.generation;
+        if (existing.nodeGeneration === nodeGeneration) return existing.info;
+        try {
+          // After a node reconnect, an empty write probes whether the process handle survived the new node.
+          await existing.handle.write(Buffer.alloc(0));
+          if (sessions.get(session) === existing) {
+            existing.nodeGeneration = nodeGeneration;
+            return existing.info;
+          }
+        } catch (error) {
+          if (!nodeRefusal(error)) {
+            // The node may still hold the process after a stream failure; close it before starting a replacement.
+            endRunning(existing);
+          } else if (sessions.get(session) === existing) {
+            // The old node process already went away with its node, so drop it without waiting for a close round trip.
+            sessions.delete(session);
+            existing.release();
+            context.ui.publish('lsp-exit', { session, generation: existing.info.generation, code: undefined });
+          }
+        }
+        const replacement = sessions.get(session);
+        if (replacement && replacement !== existing) return replacement.info;
+      }
       let start = starts.get(session);
       if (!start) {
         start = (async () => {
@@ -161,7 +184,7 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
             initializationOptions, settings: override?.settings,
             diagnostics: override?.diagnostics, timeout: override?.timeout,
           };
-          const running = { ...spawned, handle, info };
+          const running = { ...spawned, handle, info, nodeGeneration: connection.state?.generation };
           sessions.set(session, running);
           handle.onData(({ stream, data }) => {
             if (stream === 'stdout') context.ui.publish('lsp-data', { ...process, data: Buffer.from(data).toString('base64') });

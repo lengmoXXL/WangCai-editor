@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const { mkdirSync, statSync, unlinkSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { activeLineBox, backButton, clickFile, closeWorkspace, codeContent, codeShowing, collectErrors, createWorkspace, cursorAt, drawnLines, editorFocused, editorPlugin, editorTab, filesColumn, filesPlugin, forwardButton, goToPath, landedOn, lineBoxes, lineShown, lists, machine, notification, openDirectoryButton, openEditorWorkspace, openWorkspaces, refreshButton, selectionClass, selectionMarks, showAfter, showFile, shownPanel, shows, showWritten, storedHistory, typePath, waitForPath, workspaceTabs } = require('./editor-ui.cjs');
-const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
+const { until } = require('@lengmoxxl/wangcai-testkit');
+const { withHome, withWindow } = require('./shared-app.cjs');
 
 const windowTopic = (topic) => `\u001fwindow:${topic}`;
 const firstLine = 'const first = 1;';
@@ -450,6 +451,7 @@ test('navigation history recovers its position and follows workspace tab ownersh
   const workspaces = workspaceTabs(page);
   await workspaces.first().click();
   const onlyTab = editorTab(page);
+  await onlyTab.waitFor();
   assert.equal(await onlyTab.count(), 1);
   await showAfter(page, onlyTab, middleLine);
   const back = backButton(page);

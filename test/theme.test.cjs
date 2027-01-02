@@ -4,7 +4,8 @@ const { execFileSync } = require('node:child_process');
 const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { clickFile, editorPlugin, lists, machine, showWritten, showFile, shownPanel, lineBoxes, codeContent, dirtyMark, typeInto } = require('./editor-ui.cjs');
-const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
+const { until } = require('@lengmoxxl/wangcai-testkit');
+const { withWindow } = require('./shared-app.cjs');
 
 // What the text is actually painted in, read off the view that is on screen rather than from the theme it was handed.
 const painted = (page) => page.evaluate(() => {
@@ -33,6 +34,8 @@ const switchTo = async (page, name) => {
 test('a switch of theme recolours the view already on screen', { timeout: 180000 }, () => withWindow('wangcai-editor-theme', lists, async ({ home, page, errors }) => {
   const file = join(home, 'colours.ts');
   await showWritten(page, file, 'const answer = 42;\nexport default answer;\n', 'const answer');
+  // Wait for a highlighted token before comparing the two palettes.
+  await codeContent(shownPanel(page)).locator('span[class*="ͼ"]').first().waitFor();
   const original = await codeContent(shownPanel(page)).elementHandle();
   await typeInto(page, 'UNSAVED');
   const dark = await painted(page);
@@ -44,6 +47,7 @@ test('a switch of theme recolours the view already on screen', { timeout: 180000
   assert.equal(light.pane, 'rgb(255, 255, 255)', 'the editor pane is painted white');
   assert.equal(light.text, 'rgb(31, 35, 40)', 'and its text in GitHub foreground');
   assert.notEqual(light.gutter, dark.gutter, 'the gutter follows too');
+  assert.ok(dark.first && light.first, 'both themes paint a highlighted token');
   assert.notEqual(light.first, dark.first, 'the syntax colours were rebuilt, not left at the old theme');
 
   assert.ok(await original.evaluate(element => element.isConnected), 'the same editor survives the theme change');

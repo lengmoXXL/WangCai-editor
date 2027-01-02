@@ -2,7 +2,8 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { existsSync, readFileSync, readlinkSync, symlinkSync, unlinkSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
+const { until } = require('@lengmoxxl/wangcai-testkit');
+const { withWindow } = require('./shared-app.cjs');
 const { lists, machine, openEditorWorkspace, showFile, shownPanel } = require('./editor-ui.cjs');
 
 test('autosave follows a chain of links, and a save whose target is gone brings nothing back', () => withWindow('wangcai-editor-save-link', lists, async ({ home, page, errors }) => {

@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const { mkdirSync, readFileSync, unlinkSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { editorPlugin, lists, showWritten, showFile, shownPanel, drawnLines, lineBoxes, cursorAt, tableGrid, tableCells, pickedCells, taskBoxes, taskMarkers, taskCentreDelta, selectionMarks, clearClipboard, clipboardText, codeContent, backButton, landedOn, waitForPath, notification, refreshButton, collectErrors } = require('./editor-ui.cjs');
-const { until, withHome, withWindow } = require('@lengmoxxl/wangcai-testkit');
+const { until } = require('@lengmoxxl/wangcai-testkit');
+const { withHome, withWindow } = require('./shared-app.cjs');
 
 // The header's switch between the rendered page and its source, and the marks the live preview draws.
 const previewToggle = (page) => page.getByRole('button', { name: '切换实时预览', exact: true });

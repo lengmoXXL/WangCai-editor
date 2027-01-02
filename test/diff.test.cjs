@@ -4,7 +4,8 @@ const { execFileSync } = require('node:child_process');
 const { mkdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } = require('node:fs');
 const { dirname, join } = require('node:path');
 const { backButton, lists, machine, openEditorWorkspace, clickFile, refreshButton, shownPanel } = require('./editor-ui.cjs');
-const { until, withWindow } = require('@lengmoxxl/wangcai-testkit');
+const { until } = require('@lengmoxxl/wangcai-testkit');
+const { withWindow } = require('./shared-app.cjs');
 
 // A repository with one file committed and then changed in the worktree, so an unstaged comparison has two sides.
 const repoWithChange = (home, before = "const greet = 'hi';\nexport const answer = 41;\n", after = "const greet = 'hello';\nexport const answer = 42;\n") => {
