@@ -4,7 +4,7 @@ import { directoryOf, errorMessage, type FileClick, type HistoryEntry, type Path
 
 // An explicit departure lets Back return to the jump site.
 export type Navigate = (file: HistoryEntry, departure?: HistoryEntry) => void;
-export type PageProps = { context: UiContext; file: HistoryEntry; navigate: Navigate; back?: () => void; forward?: () => void; openSearch?: () => void; known?: (path: string) => boolean };
+export type PageProps = { context: UiContext; file: HistoryEntry; navigate: Navigate; back?: () => void; forward?: () => void; openSearch?: () => void; known?: (file: FileClick) => boolean };
 
 // The host dispatches keyboard events to the plugin root.
 export const pageOf = (element: HTMLElement | null) => element?.closest<HTMLElement>('[data-plugin]');
@@ -15,7 +15,7 @@ export const Glass = ({ className }: { className?: string }) => (
   <svg className={className} viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4" /><path d="m10 10 4 4" /></svg>
 );
 
-export function Address({ context, base, navigate, address, known }: { context: UiContext; base?: FileClick; navigate: (file: FileClick) => void; address?: string; known?: (path: string) => boolean }) {
+export function Address({ context, base, navigate, address, known }: { context: UiContext; base?: FileClick; navigate: (file: FileClick) => void; address?: string; known?: (file: FileClick) => boolean }) {
   const shown = address ?? base?.path ?? '';
   const [path, setPath] = useState(shown);
   const [completions, setCompletions] = useState<PathCompletion[]>([]);
@@ -104,7 +104,7 @@ export function Address({ context, base, navigate, address, known }: { context: 
       .then((file) => {
         if (id !== request.current) return;
         // A path this tab has never shown is checked; one it has shown before opens even when it is gone now.
-        if (file.missing && !known?.(file.path)) { context.notify.error(`路径不存在: ${file.path}`); setPath(shown); return; }
+        if (file.missing && !known?.(file)) { context.notify.error(`路径不存在: ${file.path}`); setPath(shown); return; }
         navigate(file);
       })
       .catch((problem: unknown) => { if (id === request.current) { context.notify.error(errorMessage(problem)); setPath(shown); } });

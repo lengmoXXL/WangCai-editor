@@ -7,6 +7,7 @@ import { withCommandOutput } from './machines';
 const diffLimit = 2 * 1024 * 1024;
 const stages = new Map([[':index', '0'], [':ours', '2'], [':theirs', '3']]);
 type Side = { token: string; path: string; tree?: string; entry?: { mode: string; hash: string } };
+class InvalidRevision extends Error {}
 
 export async function readDiff(connection: MachineConnection, query: DiffRequest): Promise<Diff> {
   const flags = ['--literal-pathspecs', '-c', 'color.ui=false', '-c', 'core.fsmonitor=false'];
@@ -50,6 +51,30 @@ done
     }
     return paths;
   };
+  // The base of the last ancestry step when that step asks for a root commit's missing parent.
+  const missingParentBase = (token: string) => {
+    const caret = /^(.*)\^(\d*)$/.exec(token);
+    if (caret) {
+      const number = caret[2] ? Number(caret[2]) : 1;
+      return Number.isSafeInteger(number) && number === 1 ? caret[1] : undefined;
+    }
+    const tilde = /^(.*)~(\d*)$/.exec(token);
+    if (tilde) {
+      const number = tilde[2] ? Number(tilde[2]) : 1;
+      if (!Number.isSafeInteger(number) || number < 1 || !tilde[1]) return undefined;
+      return number === 1 ? tilde[1] : `${tilde[1]}~${number - 1}`;
+    }
+    return undefined;
+  };
+  const missingRootParent = async (root: string, token: string) => {
+    const base = missingParentBase(token);
+    if (!base) return false;
+    const commit = await run(root, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${base}^{commit}`]);
+    if (commit.code !== 0) return false;
+    const parents = await run(root, ['rev-list', '--parents', '-n', '1', '--end-of-options', base]);
+    if (parents.code !== 0) return false;
+    return Buffer.from(parents.stdout).toString().trim().split(/\s+/).length === 1;
+  };
   const storedSide = async (root: string, token: string, path: string): Promise<Side> => {
     const side: Side = { token, path };
     if (token === ':empty' || token === ':worktree') return side;
@@ -59,7 +84,14 @@ done
     else {
       // An unborn HEAD or the parent of a root commit is the empty side.
       const resolved = await run(root, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${token}^{tree}`]);
-      if (resolved.code !== 0) return side;
+      if (resolved.code !== 0) {
+        if (token === 'HEAD') {
+          const head = await run(root, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+          if (head.code !== 0) return side;
+        }
+        if (!await missingRootParent(root, token)) throw new InvalidRevision(`无法解析修订：${token}`);
+        return side;
+      }
       side.tree = Buffer.from(resolved.stdout).toString().trim();
       data = await git(root, ['ls-tree', '-z', side.tree, '--', path]);
     }
@@ -83,10 +115,19 @@ done
   const paths = await repositoryPaths(query.path);
   const oldPaths = query.oldPath ? await repositoryPaths(query.oldPath) : paths;
   const candidates = [];
+  let revisionError: Error | undefined;
   for (const [root, path] of [...paths].reverse()) {
     const oldPath = oldPaths.get(root);
     if (oldPath === undefined) continue;
-    const [base, head] = await Promise.all([storedSide(root, query.base, oldPath), storedSide(root, query.head, path)]);
+    const sides = await Promise.allSettled([storedSide(root, query.base, oldPath), storedSide(root, query.head, path)]);
+    const failures = sides.flatMap((side) => side.status === 'rejected' ? [side.reason] : []);
+    const fatal = failures.find((reason) => !(reason instanceof InvalidRevision));
+    if (fatal) throw fatal;
+    if (failures.length) {
+      revisionError ??= failures[0];
+      continue;
+    }
+    const [base, head] = sides.map((side) => (side as PromiseFulfilledResult<Side>).value);
     let changed: boolean;
     if (base.token === ':worktree' || head.token === ':worktree') {
       changed = false;
@@ -96,13 +137,17 @@ done
         if (stored.tree) against = [stored.tree];
         else if (stored.token === ':index') against = [];
         else against = [`--${stored.token.slice(1)}`];
-        changed = (await run(root, ['diff', '--quiet', '--no-ext-diff', ...against, '--', path])).code === 1;
+        const quiet = await run(root, ['diff', '--quiet', '--no-ext-diff', ...against, '--', path]);
+        if (quiet.code !== 0 && quiet.code !== 1) {
+          throw new Error(Buffer.from(quiet.stderr).toString().trim() || `git diff 失败（退出码 ${quiet.code}）`);
+        }
+        changed = quiet.code === 1;
       }
     } else changed = base.entry?.mode !== head.entry?.mode || base.entry?.hash !== head.entry?.hash;
     candidates.push({ root, base, head, changed, entries: Number(!!base.entry) + Number(!!head.entry),
       revisions: Number(!!base.tree) + Number(!!head.tree) });
   }
-  if (!candidates.length) throw new Error('仓库路径无效');
+  if (!candidates.length) throw revisionError ?? new Error('仓库路径无效');
   // Both checkouts can resolve HEAD. When they describe the same change equally well, keep the nearest one.
   candidates.sort((a, b) => Number(b.changed) - Number(a.changed) || b.entries - a.entries || b.revisions - a.revisions);
   const { root, base, head } = candidates[0];

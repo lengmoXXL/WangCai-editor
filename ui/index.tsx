@@ -159,7 +159,7 @@ const keptShare = () => {
 };
 const wrapKey = 'editor-wrap';
 
-function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, workspace, workspaceLoading, known, language, reloadPreview }: { context: UiContext; file: HistoryEntry; opened: OpenFile; peeking: boolean; navigate: Navigate; preview: boolean; wrap: boolean; workspace?: FileClick; workspaceLoading: boolean; known?: (path: string) => boolean; language?: string; reloadPreview: number }) {
+function EditorPage({ context, file, opened, peeking, navigate, preview, wrap, workspace, workspaceLoading, known, language, reloadPreview }: { context: UiContext; file: HistoryEntry; opened: OpenFile; peeking: boolean; navigate: Navigate; preview: boolean; wrap: boolean; workspace?: FileClick; workspaceLoading: boolean; known?: (file: FileClick) => boolean; language?: string; reloadPreview: number }) {
   const element = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLDivElement>(null);
   const divider = useRef<HTMLDivElement>(null);
@@ -616,7 +616,7 @@ function openTab(context: UiContext, workspaceId?: string, file?: FileClick) {
   const view: { searching: boolean; preview?: { location: string; entry: HistoryEntry } } = { searching: false };
   const showing = () => view.preview?.entry ?? history.entries[history.index];
   // A path this tab has shown before is not checked again when it is opened once more.
-  const known = (path: string) => history.entries.some((entry) => entry.path === path);
+  const known = (file: FileClick) => history.entries.some((entry) => fileKey(entry) === fileKey(file));
   const push = (file: HistoryEntry, commitPreview = false) => {
     const standing = history.entries[history.index];
     const same = standing && fileKey(standing) === fileKey(file) && standing.type === file.type && (standing.side ?? 'b') === (file.side ?? 'b');

@@ -1492,7 +1492,7 @@ test('wiki links read as Obsidian shows them, and an embed draws its picture at 
   ]);
   assert.deepEqual(drawn.widths, [null, '40px', null]);
   // An escaped span and a code span keep their brackets; the fence keeps its own.
-  assert.deepEqual(drawn.raw, ['ref ![alt][label] and ![[alt][label]] and [text]', 'opaque code `[[a]]` and www.example and [[`a`]]', 'escaped [[no]] and [[code]]', '[[incode]] \\[[esc]]', '[[inhtml]]']);
+  assert.deepEqual(drawn.raw, ['ref ![alt][label] and ![[alt][label]] and [text]', 'opaque code [[a]] and www.example and [[`a`]]', 'escaped [[no]] and [[code]]', '[[incode]] \\[[esc]]', '[[inhtml]]']);
   // A wiki link opens the note it names, and a heading link lands on the heading.
   await panel.locator('.cm-md-wiki').first().click();
   await landedOn(page, other, '# Other');

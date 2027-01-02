@@ -41,6 +41,7 @@ type DiffLayout = { reading: Reading; wrap: boolean };
 const layoutKey = 'editor-diff-layout';
 const layoutDefaults: DiffLayout = { reading: 'auto', wrap: true };
 const readLayout = (): DiffLayout => {
+  // Malformed or unavailable stored layout falls back to the defaults instead of preventing the comparison.
   try { return { ...layoutDefaults, ...JSON.parse(localStorage.getItem(layoutKey) ?? '{}') }; } catch { return layoutDefaults; }
 };
 const splitKey = 'editor-diff-split';
@@ -376,8 +377,14 @@ function DiffSurface({ context, diff, uri, reading, wrap, jumps, blocks, openFil
     blocks(count());
     // C-w h/l visit the other buffer as its own history entry, so C-o/C-i (the tab history) walk back between them.
     const switchSide = (side: 'a' | 'b') => {
-      if (active === (side === 'a' ? views[0] : views[views.length - 1])) return;
-      navigate({ type: 'file', machine: entryRef.current.machine, path: entryRef.current.path, side, ...cursorPosition(active.state) });
+      const target = side === 'a' ? views[0] : views[views.length - 1];
+      if (active === target) return;
+      // Keep the departing pane's caret on its own history entry; the new entry records the target pane's place.
+      rememberHere(active);
+      navigate({
+        type: 'file', machine: entryRef.current.machine, path: entryRef.current.path, side,
+        ...cursorPosition(target.state), top: scroller.scrollTop,
+      });
     };
     // A press that leaves the diff ends an insert mode still open, as the editor ends one on the way out.
     const leaveInsert = (event: FocusEvent) => {
@@ -457,7 +464,7 @@ function DiffSurface({ context, diff, uri, reading, wrap, jumps, blocks, openFil
   return <div className="git-editor" ref={element} />;
 }
 
-export function DiffView({ context, file, uri, navigate, back, forward, known }: { context: UiContext; file: HistoryEntry; uri: GitUri; navigate: Navigate; back?: () => void; forward?: () => void; known?: (path: string) => boolean }) {
+export function DiffView({ context, file, uri, navigate, back, forward, known }: { context: UiContext; file: HistoryEntry; uri: GitUri; navigate: Navigate; back?: () => void; forward?: () => void; known?: (file: FileClick) => boolean }) {
   const jumps = useRef<Jump>(undefined);
   const [layout, setLayout] = useState(readLayout);
   const key = fileKey(file);

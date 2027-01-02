@@ -142,7 +142,7 @@ export function registerLanguageServers(context: MainContext, machines: ReturnTy
         const nodeGeneration = connection.state?.generation;
         if (existing.nodeGeneration === nodeGeneration) return existing.info;
         try {
-          // After a node reconnect, an empty write probes whether the process handle survived the new node.
+          // A handle released during reconnect or node loss reports its failure without sending protocol bytes.
           await existing.handle.write(Buffer.alloc(0));
           if (sessions.get(session) === existing) {
             existing.nodeGeneration = nodeGeneration;

@@ -46,7 +46,7 @@ const expandHome = async (connection: MachineConnection, path: string) => {
 
 // The size of a file on the machine, without reading it: the node's own stat says only whether it is a directory.
 async function fileSize(connection: MachineConnection, path: string) {
-  const sized = await connection.subprocess.exec('/bin/sh', ['-c', 'stat -c %s -- "$1" 2>/dev/null || stat -f %z -- "$1" 2>/dev/null', 'sh', path], { cwd: '/' });
+  const sized = await connection.subprocess.exec('/bin/sh', ['-c', 'stat -L -c %s -- "$1" 2>/dev/null || stat -L -f %z -- "$1" 2>/dev/null', 'sh', path], { cwd: '/' });
   return parseInt(Buffer.from(sized.stdout).toString(), 10);
 }
 
@@ -233,7 +233,7 @@ export function registerFiles(context: MainContext, { withConnection }: ReturnTy
       if (!path) return null;
       let line: number | undefined;
       if (subpath) {
-        const rows = Buffer.from(await connection.fs.readFile(path)).toString('utf8').split(/\r?\n/);
+        const rows = Buffer.from(await connection.fs.readFile(path)).toString('utf8').replace(/^\uFEFF/, '').split(/\r\n?|\n/);
         const block = subpath.startsWith('^') && subpath.length > 1 ? subpath.slice(1) : undefined;
         const heading = block ? undefined : subpath.split('#').filter(Boolean).pop();
         const blockPattern = block ? new RegExp(`\\^${block.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`) : undefined;

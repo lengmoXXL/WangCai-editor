@@ -232,6 +232,13 @@ const destination = (node: SyntaxNode, doc: Text) => {
     });
 };
 
+const insideLink = (node: SyntaxNode) => {
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (parent.name === 'Link' || parent.name === 'Autolink') return true;
+  }
+  return false;
+};
+
 const inlineMark = (node: SyntaxNode, doc: Text, reference: (label: string) => string | undefined): { cls: string; from: number; to: number; start: number; end: number; href?: string } | null => {
   const cls = node.name === 'StrongEmphasis' ? 'cm-md-bold' : node.name === 'Emphasis' ? 'cm-md-italic'
     : node.name === 'Strikethrough' ? 'cm-md-strike' : node.name === 'InlineCode' ? 'cm-md-code' : undefined;
@@ -240,6 +247,7 @@ const inlineMark = (node: SyntaxNode, doc: Text, reference: (label: string) => s
     return open && close && open !== close ? { cls, from: open.to, to: close.from, start: open.from, end: close.to } : null;
   }
   if (node.name === 'Link' || node.name === 'Autolink') {
+    if (insideLink(node)) return null;
     const [open, close, inline] = node.getChildren('LinkMark');
     if (!open || !close) return null;
     let href = destination(node, doc);
@@ -255,6 +263,7 @@ const inlineMark = (node: SyntaxNode, doc: Text, reference: (label: string) => s
     return { cls: 'cm-md-link', from: open.to, to: close.from, start: node.from, end: node.to, href };
   }
   if (node.name === 'URL' && node.parent?.name !== 'LinkReference') {
+    if (insideLink(node)) return null;
     const raw = doc.sliceString(node.from, node.to);
     const href = /^www\./i.test(raw) ? `http://${raw}` : raw;
     if (/^https?:\/\//i.test(href)) return { cls: 'cm-md-link', from: node.from, to: node.to, start: node.from, end: node.to, href };
@@ -528,6 +537,8 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
 
   const ranges: Range<Decoration>[] = [];
   const opaque: { from: number; to: number }[] = [];
+  const revealedBlocks: { from: number; to: number }[] = [];
+  if (fmLast && revealed(0, fmTo)) revealedBlocks.push({ from: 0, to: fmTo });
   const codeLines = new Set<number>();
   // Opaque regions come from the whole tree: the decoration walk prunes link and image children, but code inside
   // them must keep wiki syntax literal too. A block's own box replaces the quote styling of the container it sits in.
@@ -613,19 +624,25 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
         const last = doc.lineAt(to);
         mark(first.from, first.to, name === 'SetextHeading1' ? 'cm-md-h1' : 'cm-md-h2');
         if (last.number > first.number) syntax(last.from, last.to);
-        return false;
+        return;
       }
       const inline = inlineMark(node.node, doc, reference);
       if (inline) {
         mark(inline.from, inline.to, inline.cls, revealed(from, to) ? undefined : inline.href);
-        if (name === 'Link' || name === 'Autolink') { syntax(inline.start, inline.from); syntax(inline.to, inline.end); return false; }
+        if (name === 'Link' || name === 'Autolink') { syntax(inline.start, inline.from); syntax(inline.to, inline.end); return; }
         return;
       }
       if (name === 'Image') {
-        const href = destination(node.node, doc);
+        let href = destination(node.node, doc);
+        const [open, close, inlineImage] = node.node.getChildren('LinkMark');
+        if (href === undefined && !inlineImage) {
+          const label = node.node.getChild('LinkLabel');
+          href = reference(label && label.to - label.from > 2
+            ? doc.sliceString(label.from + 1, label.to - 1)
+            : open && close ? doc.sliceString(open.to, close.from) : '');
+        }
         if (href !== undefined && !revealed(from, to)) {
-          const [open, close] = node.node.getChildren('LinkMark');
-          const alt = doc.sliceString(open.to, close.from);
+          const alt = open && close ? doc.sliceString(open.to, close.from) : doc.sliceString(from, to);
           replace(from, to, new ImageWidget(alt, href, loadImage, undefined, revision));
         }
         return false;
@@ -807,7 +824,10 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
       }
       if (name === 'Table') {
         // Caret or selection anywhere in the table reads it as full source; outside, the source collapses and the grid draws.
-        if (revealed(from, to)) return false;
+        if (revealed(from, to)) {
+          revealedBlocks.push({ from, to });
+          return false;
+        }
         const firstLine = doc.lineAt(from).number;
         const lastLine = doc.lineAt(to).number;
         for (let l = firstLine; l <= lastLine; l++) {
@@ -847,7 +867,7 @@ function render(state: EditorState, tree: Tree, from: number, to: number): Decor
     if (opaque.some((r) => r.from < span.end && r.to > span.start)) continue;
     // An escaped pair stays as written, in its grammar colour; only the escape backslash is syntax.
     if (span.escaped) { syntax(span.start - 1, span.start); continue; }
-    if (revealed(span.start, span.end)) {
+    if (revealed(span.start, span.end) || revealedBlocks.some((r) => r.from <= span.start && span.end <= r.to)) {
       // Edit mode keeps the source, with the markup dimmed like the rest of the revealed syntax.
       const text = doc.sliceString(span.start, span.end);
       for (const m of text.matchAll(/\[\[|\]\]|[|#]/g)) mark(span.start + m.index, span.start + m.index + m[0].length, 'cm-md-syntax');
@@ -1070,7 +1090,7 @@ const linkLine = (href: string) => {
   return line > 0 ? line : undefined;
 };
 
-export function markdownPreview(context: UiContext, file: FileClick, navigate: (file: FileClick) => void, known?: (path: string) => boolean, workspace?: FileClick): { extensions: Extension[]; refresh: () => void } {
+export function markdownPreview(context: UiContext, file: FileClick, navigate: (file: FileClick) => void, known?: (file: FileClick) => boolean, workspace?: FileClick): { extensions: Extension[]; refresh: () => void } {
   const images = new Map<string, Promise<string>>();
   const base = directoryOf(file);
   const workspacePath = workspace?.type === 'directory' && machineKey(workspace.machine) === machineKey(file.machine) ? workspace.path : undefined;
@@ -1185,7 +1205,7 @@ export function markdownPreview(context: UiContext, file: FileClick, navigate: (
         .then(target => {
           if (!current()) return;
           // A path this tab has never shown is checked; one it has shown before opens even when it is gone now.
-          if (target.missing && !known?.(target.path)) { context.notify.error(`路径不存在: ${target.path}`); return; }
+          if (target.missing && !known?.(target)) { context.notify.error(`路径不存在: ${target.path}`); return; }
           navigate(target.type === 'file' && line !== undefined ? { ...target, line } : target);
         })
         .catch((problem: unknown) => { if (current()) context.notify.error(errorMessage(problem)); });
